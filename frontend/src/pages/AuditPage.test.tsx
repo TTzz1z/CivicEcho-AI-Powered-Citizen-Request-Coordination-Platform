@@ -1,5 +1,6 @@
 import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { exportAuditLogsCsv, getAuditLogs } from '../api/admin'
 import { ApiError } from '../api/client'
@@ -71,5 +72,58 @@ describe('AuditPage', () => {
 
     await user.click(screen.getByRole('button', { name: /导出 CSV/ }))
     expect(await screen.findByText('导出请求过于频繁，请稍后重试（约 18 秒后可重试）')).toBeInTheDocument()
+  })
+
+  it('opens audit detail drawer on row click while letting ticket link navigate without opening drawer', async () => {
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: true,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    try {
+      const user = userEvent.setup()
+      function TargetEcho() {
+        const loc = useLocation()
+        return <div data-testid="audit-ticket-target">{loc.pathname}</div>
+      }
+
+      const { unmount } = renderApp(
+        <MemoryRouter initialEntries={['/admin/audit']}>
+          <Routes>
+            <Route path="/admin/audit" element={<AuditPage />} />
+            <Route path="/admin/tickets/:ticketId" element={<TargetEcho />} />
+          </Routes>
+        </MemoryRouter>,
+      )
+
+      // Clicking the row outcome cell opens the detail drawer
+      const outcomeTag = await screen.findByText('成功')
+      await user.click(outcomeTag)
+      expect(await screen.findByRole('dialog', { name: '审计记录详情' })).toBeInTheDocument()
+      unmount()
+
+      renderApp(
+        <MemoryRouter initialEntries={['/admin/audit']}>
+          <Routes>
+            <Route path="/admin/audit" element={<AuditPage />} />
+            <Route path="/admin/tickets/:ticketId" element={<TargetEcho />} />
+          </Routes>
+        </MemoryRouter>,
+      )
+
+      // Clicking the ticket link navigates to ticket detail without opening the drawer
+      const ticketLink = await screen.findByRole('link', { name: 'QT2026112600000001' })
+      await user.click(ticketLink)
+      expect(await screen.findByTestId('audit-ticket-target')).toHaveTextContent('/admin/tickets/QT2026112600000001')
+      expect(screen.queryByRole('dialog', { name: '审计记录详情' })).not.toBeInTheDocument()
+    } finally {
+      window.matchMedia = originalMatchMedia
+    }
   })
 })

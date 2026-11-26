@@ -4,6 +4,11 @@ import { renderApp } from '../test/render'
 import { SlaStatus } from './SlaStatus'
 
 describe('SlaStatus',()=>{
-  it('shows an overdue duration',()=>{renderApp(<SlaStatus state="overdue" remainingSeconds={-3660}/>);expect(screen.getByLabelText('SLA 已超时 · 超出 1 小时 1 分钟')).toHaveTextContent('超出 1 小时 1 分钟')})
+  it('shows an overdue duration in unbroken status and duration spans',()=>{
+    const { container } = renderApp(<SlaStatus state="overdue" remainingSeconds={-3660}/>)
+    expect(screen.getByLabelText('SLA 已超时 · 超出 1 小时 1 分钟')).toHaveTextContent('超出 1 小时 1 分钟')
+    expect(container.querySelector('.ce-sla-state')).toHaveTextContent('已超时')
+    expect(container.querySelector('.ce-sla-duration')).toHaveTextContent('超出 1 小时 1 分钟')
+  })
   it('does not show a changing countdown while paused',()=>{renderApp(<SlaStatus state="paused" remainingSeconds={600}/>);expect(screen.getByLabelText('SLA 计时暂停')).toHaveTextContent('计时暂停');expect(screen.queryByText(/剩余/)).not.toBeInTheDocument()})
 })

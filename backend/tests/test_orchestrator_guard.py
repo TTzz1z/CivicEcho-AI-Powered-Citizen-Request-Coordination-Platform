@@ -25,14 +25,12 @@ from app.services.orchestrator_guard import (
     GuardDecision,
     OrchestratorGuard,
     UsageRecord,
-    reset_guard_for_tests,
 )
 from app.services.orchestrator_service import (
     COST_LEVEL_NONE,
     GREET_MESSAGE,
     HELP_MESSAGE,
     MODEL_TIER_LLM_FULL,
-    MODEL_TIER_LLM_LITE,
     MODEL_TIER_RULES,
     OUT_OF_DOMAIN_MESSAGE,
     VISITOR_LIMIT_MESSAGE,

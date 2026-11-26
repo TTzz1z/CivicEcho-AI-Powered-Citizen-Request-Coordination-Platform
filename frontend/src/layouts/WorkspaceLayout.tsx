@@ -1,12 +1,12 @@
 import { cloneElement, isValidElement, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { Alert, Avatar, Button, Drawer, Dropdown, Form, Grid, Input, Layout, Menu, Modal, message } from 'antd'
+import { Alert, App, Avatar, Button, Drawer, Dropdown, Form, Grid, Input, Layout, Menu, Modal } from 'antd'
 import {
   ApartmentOutlined, AuditOutlined, BellOutlined, BookOutlined, BulbOutlined, CommentOutlined,
   CustomerServiceOutlined, DashboardOutlined, DatabaseOutlined, DownOutlined, HomeOutlined,
   LockOutlined, LogoutOutlined, MenuUnfoldOutlined, SafetyOutlined, SearchOutlined, SwapOutlined, TeamOutlined,
   UnorderedListOutlined,
 } from '@ant-design/icons'
-import { Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { changePassword } from '../api/auth'
 import { ApiError } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
@@ -65,6 +65,7 @@ export const menuByRole: Record<Role, { key: string; icon: React.ReactNode; labe
 
 export function WorkspaceLayout() {
   const { user, logout, refresh } = useAuth()
+  const { message } = App.useApp()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const screens = Grid.useBreakpoint()
@@ -136,6 +137,10 @@ export function WorkspaceLayout() {
 
   const active = items.find(({ key }) => pathname === key || pathname.startsWith(`${key}/`))
   const workspace = workspaceLabels[user.role]
+  const homePath = items[0]?.key || '/welcome'
+  const isSubPage = Boolean(active && pathname.startsWith(`${active.key}/`))
+  const rawSubSegment = isSubPage && active ? decodeURIComponent(pathname.slice(active.key.length + 1).split('/')[0] || '') : ''
+  const subLabel = rawSubSegment ? (/^QT[A-Z0-9]+$/i.test(rawSubSegment) ? rawSubSegment : '详情') : '详情'
   const leave = () => {
     logout()
     navigate('/login', { replace: true, state: null })
@@ -201,13 +206,13 @@ export function WorkspaceLayout() {
       <a className="skip-link" href="#main-content">跳到主要内容</a>
       {screens.lg && (
         <Sider className="app-sider" width={212} trigger={null}>
-          <div className="brand">
+          <Link to={homePath} className="brand" aria-label={`返回${workspace}首页`}>
             <BrandMark size={24} />
             <div className="brand-copy">
               <span className="brand-title">倾听助手</span>
               <span className="brand-role-chip">{roleLabels[user.role]}</span>
             </div>
-          </div>
+          </Link>
           <div className="workspace-cmd-wrap">
             <button
               type="button"
@@ -239,14 +244,30 @@ export function WorkspaceLayout() {
       <div className="workspace-sheet-frame">
         <Layout className="workspace-main workspace-sheet">
           <Header className="app-header">
-            <div className="workspace-breadcrumb">
+            <div className="workspace-header-left">
               {!screens.lg && <>
                 <Button type="text" aria-label="打开导航" icon={<MenuUnfoldOutlined />} onClick={() => setDrawerOpen(true)} />
                 <Button type="text" aria-label="打开快捷导航命令面板" icon={<SearchOutlined />} onClick={openCommands} />
               </>}
-              <span className="workspace-crumb-brand">CivicEcho</span>
-              <span className="workspace-crumb-space">{workspace}</span>
-              {active && <span className="workspace-crumb-page" aria-current="page">{active.label}</span>}
+              <nav aria-label="面包屑导航" className="workspace-breadcrumb">
+                <Link to="/welcome" className="workspace-crumb-link workspace-crumb-brand">CivicEcho</Link>
+                <span className="workspace-crumb-sep workspace-crumb-space" aria-hidden="true">/</span>
+                <Link to={homePath} className="workspace-crumb-link workspace-crumb-space">{workspace}</Link>
+                {active && (
+                  <>
+                    <span className="workspace-crumb-sep" aria-hidden="true">/</span>
+                    {isSubPage ? (
+                      <>
+                        <Link to={active.key} className="workspace-crumb-link workspace-crumb-parent">{active.label}</Link>
+                        <span className="workspace-crumb-sep workspace-crumb-parent" aria-hidden="true">/</span>
+                        <span className="workspace-crumb-page" aria-current="page">{subLabel}</span>
+                      </>
+                    ) : (
+                      <span className="workspace-crumb-page" aria-current="page">{active.label}</span>
+                    )}
+                  </>
+                )}
+              </nav>
             </div>
             <div className="workspace-header-actions">
             <WorkspaceNotifications key={user.id} user={user} />

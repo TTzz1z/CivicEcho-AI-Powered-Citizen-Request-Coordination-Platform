@@ -8,7 +8,7 @@ import { ChatPage } from './ChatPage'
 import { renderApp } from '../test/render'
 
 const authState = vi.hoisted(() => ({
-  user: null as { id: number; role: 'citizen'; display_name: string } | null,
+  user: null as { id: number; role: 'citizen'; display_name: string; phone?: string | null } | null,
 }))
 
 const defaultResult: OrchestratorStreamDone = {
@@ -271,12 +271,13 @@ describe('ChatPage', () => {
     expect(await screen.findByText('已为您整理工单草稿，请核对后提交。')).toBeInTheDocument()
     const draftTitle = await screen.findByText('工单草稿')
     const draftPanel = draftTitle.closest('.draft-panel') as HTMLElement
-    expect(within(draftPanel).getByText('人民路路灯不亮')).toBeInTheDocument()
-    expect(within(draftPanel).getByText('人民路')).toBeInTheDocument()
+    expect(within(draftPanel).getByDisplayValue('人民路路灯不亮')).toBeInTheDocument()
+    expect(within(draftPanel).getByDisplayValue('人民路')).toBeInTheDocument()
+    expect(within(draftPanel).getByRole('radio', { name: '投诉' })).toHaveAttribute('aria-checked', 'true')
     expect(within(draftPanel).getByRole('button', { name: /确认提交工单/ })).toBeEnabled()
   })
 
-  it('bind alert shows success / empty / failed three states', async () => {
+  it('hides bind banner for logged-in citizen unless binding fails, and shows compact visitor notice', async () => {
     const { BindStatusAlert } = await import('./ChatPage')
     const { renderApp: render } = await import('../test/render')
     const retry = vi.fn()
@@ -286,9 +287,8 @@ describe('ChatPage', () => {
         <BindStatusAlert isCitizen hasUser bindState="success" boundCount={2} onRetry={retry} />
       </MemoryRouter>,
     )
-    expect(screen.getByTestId('bind-success')).toBeInTheDocument()
-    expect(screen.getByText(/已关联 2 条/)).toBeInTheDocument()
-    expect(screen.getByText(/匿名工单仅可在原设备关联/)).toBeInTheDocument()
+    expect(screen.queryByTestId('bind-success')).not.toBeInTheDocument()
+    expect(screen.queryByText(/已绑定市民账号/)).not.toBeInTheDocument()
     u1()
 
     const { unmount: u2 } = render(
@@ -296,9 +296,18 @@ describe('ChatPage', () => {
         <BindStatusAlert isCitizen hasUser bindState="empty" boundCount={0} onRetry={retry} />
       </MemoryRouter>,
     )
-    expect(screen.getByTestId('bind-empty')).toBeInTheDocument()
-    expect(screen.queryByText(/已绑定市民账号/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('bind-empty')).not.toBeInTheDocument()
     u2()
+
+    const { unmount: u3 } = render(
+      <MemoryRouter>
+        <BindStatusAlert isCitizen={false} hasUser={false} bindState="idle" boundCount={null} onRetry={retry} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByTestId('bind-visitor')).toBeInTheDocument()
+    expect(screen.getByText('访客模式')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '去登录' })).toHaveAttribute('href', '/login')
+    u3()
 
     render(
       <MemoryRouter>
@@ -306,9 +315,39 @@ describe('ChatPage', () => {
       </MemoryRouter>,
     )
     expect(screen.getByTestId('bind-failed')).toBeInTheDocument()
-    expect(screen.queryByTestId('bind-success')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '重试绑定' }))
     expect(retry).toHaveBeenCalled()
+  })
+
+  it('hides LLM tier tags and current-route cyan tag for citizen view, and avoids duplicate quick entries in empty state', async () => {
+    vi.mocked(streamOrchestratorChat).mockImplementationOnce(async (_payload, handlers = {}) => {
+      const res: OrchestratorStreamDone = {
+        ...defaultResult,
+        route: 'policy_rag',
+        should_create_ticket: false,
+        requires_llm: true,
+        model_tier: 'llm_lite',
+        cache_hit: true,
+        payload: { no_evidence: false, citations: [] },
+        message: '## 1. 简明结论\n**可以申请**社保补贴。',
+      }
+      handlers.onDone?.(res)
+      return res
+    })
+
+    renderApp(<MemoryRouter><ChatPage /></MemoryRouter>)
+    // Empty state: only one set of 4 quick entry buttons (centered), no sidebar duplicate
+    expect(screen.getAllByRole('button', { name: '咨询政策' })).toHaveLength(1)
+    expect(screen.queryByText(/已绑定市民账号/)).not.toBeInTheDocument()
+
+    await userEvent.type(screen.getByLabelText('输入消息'), '社保补贴怎么申请')
+    await userEvent.click(screen.getByRole('button', { name: /^发送$/ }))
+
+    expect(await screen.findByText(/可以申请/)).toBeInTheDocument()
+    expect(screen.queryByText('LLM 轻量')).not.toBeInTheDocument()
+    expect(screen.queryByText('LLM 全量')).not.toBeInTheDocument()
+    expect(screen.queryByText('缓存命中')).not.toBeInTheDocument()
+    expect(screen.queryByText(/当前场景：/)).not.toBeInTheDocument()
   })
 
   it('renders policy citations and hides them on no_evidence', async () => {
@@ -335,5 +374,43 @@ describe('ChatPage', () => {
     }} /></MemoryRouter>)
     expect(screen.getByTestId('no-evidence-banner')).toBeInTheDocument()
     expect(screen.queryByTestId('policy-citations')).not.toBeInTheDocument()
+  })
+
+  it('shows staged thinking progress, renders markdown cleanly, and prefills citizen phone in TicketDraftPanel', async () => {
+    authState.user = { id: 9, role: 'citizen', display_name: '林市民', phone: '13900139000' }
+    let capturedHandlers!: OrchestratorStreamHandlers
+    let finish!: (res: OrchestratorStreamDone) => void
+    vi.mocked(streamOrchestratorChat).mockImplementationOnce((_payload, handlers = {}) => {
+      capturedHandlers = handlers
+      return new Promise(resolve => { finish = resolve })
+    })
+
+    renderApp(<MemoryRouter><ChatPage /></MemoryRouter>)
+    await userEvent.type(screen.getByLabelText('输入消息'), '小区路灯坏了')
+    await userEvent.click(screen.getByRole('button', { name: /^发送$/ }))
+
+    const stages = await screen.findByTestId('thinking-stages')
+    expect(stages).toHaveTextContent('识别意图')
+    expect(stages).toHaveTextContent('检索政策条款')
+    expect(stages).toHaveTextContent('生成答复')
+
+    const finalRes: OrchestratorStreamDone = {
+      ...defaultResult,
+      route: 'ticket_intake',
+      should_create_ticket: true,
+      message: '## 受理提示\n**已为您整理工单草稿**，请核对后提交。',
+      payload: { draft: { request_type: '投诉', description: '小区路灯坏了', location: '人民路' } },
+    }
+    await act(async () => {
+      capturedHandlers.onDone?.(finalRes)
+      finish(finalRes)
+    })
+
+    expect(screen.getByRole('heading', { name: '受理提示' })).toBeInTheDocument()
+    expect(screen.getByText('已为您整理工单草稿')).toBeInTheDocument()
+    expect(screen.queryByText(/\*\*/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '复制回答' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重新提问' })).toBeInTheDocument()
+    expect(await screen.findByDisplayValue('13900139000')).toBeInTheDocument()
   })
 })

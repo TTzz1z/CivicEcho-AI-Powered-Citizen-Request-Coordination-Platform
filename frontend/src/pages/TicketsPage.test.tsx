@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { Grid } from 'antd'
+import dayjs from 'dayjs'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { listDepartmentStaff, listDepartments } from '../api/admin'
 import { ApiError } from '../api/client'
@@ -101,19 +103,44 @@ describe('TicketsPage', () => {
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
   })
 
-  it('allows agent to batch-assign selected tickets with versions map and renders per-ticket result modal', async () => {
+  it('disables batch-assign checkboxes for non-accepted tickets and filters via 待派发（已受理） quick view', async () => {
     vi.mocked(listTickets).mockResolvedValue({
       items: [
         makeTicket('QT2026112600000001', 'accepted', 2),
         makeTicket('QT2026112600000002', 'pending', 1),
+        makeTicket('QT2026112600000003', 'closed', 4),
       ],
       page: 1,
       page_size: 20,
-      total: 2,
+      total: 3,
+    })
+
+    const user = userEvent.setup({ delay: null })
+    renderApp(<MemoryRouter initialEntries={['/agent/tickets']}><TicketsPage /></MemoryRouter>)
+    await screen.findByText('QT2026112600000001')
+
+    expect(screen.getByRole('checkbox', { name: /选择工单 QT2026112600000001/ })).toBeEnabled()
+    expect(screen.getByRole('checkbox', { name: /QT2026112600000002.*不可批量派发/ })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /QT2026112600000003.*不可批量派发/ })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: '待派发（已受理）' }))
+    await waitFor(() => expect(listTickets).toHaveBeenCalledWith(expect.objectContaining({ status: 'accepted' })))
+  })
+
+  it('allows agent to batch-assign selected accepted tickets with versions map and renders per-ticket result modal', async () => {
+    vi.mocked(listTickets).mockResolvedValue({
+      items: [
+        makeTicket('QT2026112600000001', 'accepted', 2),
+        makeTicket('QT2026112600000002', 'accepted', 1),
+        makeTicket('QT2026112600000003', 'pending', 1),
+      ],
+      page: 1,
+      page_size: 20,
+      total: 3,
     })
     vi.mocked(batchAssignTickets).mockResolvedValue({
       succeeded: [{ ticket_id: 'QT2026112600000001', status: 'assigned', version: 3, work_order_no: 'WO-001' }],
-      failed: [{ ticket_id: 'QT2026112600000002', code: 'INVALID_STATUS_TRANSITION', message: '仅已受理状态的工单可派发' }],
+      failed: [{ ticket_id: 'QT2026112600000002', code: 'VERSION_CONFLICT', message: '工单已被他人更新，请刷新后重试' }],
     })
 
     const user = userEvent.setup({ delay: null })
@@ -121,7 +148,7 @@ describe('TicketsPage', () => {
     await screen.findByText('QT2026112600000001')
 
     const checkboxes = screen.getAllByRole('checkbox')
-    fireEvent.click(checkboxes[0]) // select all
+    fireEvent.click(checkboxes[0]) // select all enabled (only the 2 accepted rows)
 
     const bar = await screen.findByRole('region', { name: '批量派发操作栏' })
     expect(within(bar).getByText('已选 2 条')).toBeInTheDocument()
@@ -151,8 +178,8 @@ describe('TicketsPage', () => {
     const resultModal = await screen.findByRole('dialog', { name: '批量派发结果' })
     expect(within(resultModal).getByText('成功 1 条，失败 1 条')).toBeInTheDocument()
     expect(within(resultModal).getByText('WO-001')).toBeInTheDocument()
-    expect(within(resultModal).getByText('INVALID_STATUS_TRANSITION')).toBeInTheDocument()
-    expect(within(resultModal).getByText('仅已受理状态的工单可派发')).toBeInTheDocument()
+    expect(within(resultModal).getByText('VERSION_CONFLICT')).toBeInTheDocument()
+    expect(within(resultModal).getByText('工单已被他人更新，请刷新后重试')).toBeInTheDocument()
   })
 
   it('clears selected assignee when batch-assign department changes', async () => {
@@ -231,5 +258,72 @@ describe('TicketsPage', () => {
 
     await user.click(screen.getByRole('button', { name: /导出 CSV/ }))
     expect(await screen.findByText('导出请求过于频繁，请稍后重试（约 30 秒后可重试）')).toBeInTheDocument()
+  })
+
+  it('formats created_at compactly as MM-DD HH:mm with full timestamp tooltip on desktop', async () => {
+    const bpSpy = vi.spyOn(Grid, 'useBreakpoint').mockReturnValue({ md: true, lg: true, xl: true })
+    try {
+      const ticket = makeTicket('QT2026112600000001')
+      vi.mocked(listTickets).mockResolvedValue({ items: [ticket], page: 1, page_size: 20, total: 1 })
+      renderApp(<MemoryRouter initialEntries={['/agent/tickets']}><TicketsPage /></MemoryRouter>)
+
+      const shortTime = dayjs(ticket.created_at).format('MM-DD HH:mm')
+      const fullTime = dayjs(ticket.created_at).format('YYYY-MM-DD HH:mm')
+      const timeEl = await screen.findByText(shortTime)
+      expect(timeEl).toHaveAttribute('title', fullTime)
+    } finally {
+      bpSpy.mockRestore()
+    }
+  })
+
+  it('navigates to ticket detail on row click while ignoring checkboxes, selection column, and text selection', async () => {
+    const bpSpy = vi.spyOn(Grid, 'useBreakpoint').mockReturnValue({ md: true, lg: true, xl: true })
+    function DetailEcho() {
+      const loc = useLocation()
+      const state = loc.state as { ticketListSearch?: string } | null
+      return <div data-testid="ticket-detail-echo">{`${loc.pathname}|${state?.ticketListSearch ?? ''}`}</div>
+    }
+    try {
+      const ticket = makeTicket('QT2026112600000001', 'accepted', 2)
+      vi.mocked(listTickets).mockResolvedValue({ items: [ticket], page: 1, page_size: 20, total: 1 })
+      const user = userEvent.setup({ delay: null })
+
+      const { container } = renderApp(
+        <MemoryRouter initialEntries={['/agent/tickets?status=accepted']}>
+          <Routes>
+            <Route path="/agent/tickets" element={<TicketsPage />} />
+            <Route path="/agent/tickets/:ticketId" element={<DetailEcho />} />
+          </Routes>
+        </MemoryRouter>,
+      )
+
+      const descCell = await screen.findByText('测试诉求 QT2026112600000001')
+
+      // 1. Clicking checkbox and selection cell padding must not navigate
+      await user.click(screen.getByRole('checkbox', { name: /选择工单 QT2026112600000001/ }))
+      expect(screen.queryByTestId('ticket-detail-echo')).not.toBeInTheDocument()
+      const selectionCell = container.querySelector('tbody td.ant-table-selection-column') as HTMLElement
+      await user.click(selectionCell)
+      expect(screen.queryByTestId('ticket-detail-echo')).not.toBeInTheDocument()
+
+      // 2. Active text selection must not navigate
+      const selectionSpy = vi.spyOn(window, 'getSelection').mockReturnValue({
+        toString: () => 'QT2026112600000001',
+      } as Selection)
+      try {
+        await user.click(descCell)
+        expect(screen.queryByTestId('ticket-detail-echo')).not.toBeInTheDocument()
+      } finally {
+        selectionSpy.mockRestore()
+      }
+
+      // 3. Clicking description cell navigates with preserved list query state
+      await user.click(descCell)
+      expect(await screen.findByTestId('ticket-detail-echo')).toHaveTextContent(
+        '/agent/tickets/QT2026112600000001|?status=accepted',
+      )
+    } finally {
+      bpSpy.mockRestore()
+    }
   })
 })

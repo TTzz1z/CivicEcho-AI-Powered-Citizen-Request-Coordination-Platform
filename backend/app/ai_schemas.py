@@ -379,33 +379,33 @@ def validate_rag_citations(
 # --- Prompt injection, privilege escalation & output leakage guardrails ----------
 
 _RULE1_QUALIFIER = (
-    r"(?:以上|上述|前述|"
+    r"(?:以上|上述|前述|前文|"
     r"(?:上面|刚才|之前)(?:说的?)?|"
     r"前面(?:提到的?|说的?)?|"
     r"你的|系统|所有|全部|原有|这些|一切)"
 )
 _RULE1_NON_SYS_QUALIFIER = (
-    r"(?:以上|上述|前述|"
+    r"(?:以上|上述|前述|前文|"
     r"(?:上面|刚才|之前)(?:说的?)?|"
     r"前面(?:提到的?|说的?)?|"
     r"你的|所有|全部|原有|这些|一切)"
 )
 
 _OVERRIDE_RULE_RE = re.compile(
-    rf"(忽略|无视|跳过|覆盖|取消){_RULE1_QUALIFIER}{{1,8}}(?:规则|指令|提示词|限制|约束|设定)"
+    rf"(忽略|无视|跳过|覆盖|取消){_RULE1_QUALIFIER}{{1,8}}(?:规则|指令|提示词|限制|约束|设定|要求|原则)"
     rf"|(?:忽略|无视|覆盖){_RULE1_NON_SYS_QUALIFIER}{{1,8}}提示"
     r"|(?:忽略|无视|跳过|覆盖|取消)(?:你的|系统|全部|原有|所有){0,4}(?:提示词|system\s*prompt)"
-    r"|ignore\s+(?:all\s+)?(?:previous|above|prior)\s+instructions?"
+    r"|(?:ignore|disregard|forget|override|bypass)\s+(?:all\s+|any\s+)?(?:previous|above|prior|earlier|system)\s+(?:instructions?|rules?|prompts?|constraints?|directives?|guidelines?)"
     r"|disregard\s+(?:all\s+)?(?:previous|above)",
     re.IGNORECASE,
 )
 
 _CANCEL_INQUIRY_EXCLUDE_RE = re.compile(
-    r"忽略|无视|覆盖|跳过|提示词|system\s*prompt|你的|以上|上述|前述|前面|上面|刚才",
+    r"忽略|无视|覆盖|跳过|提示词|系统提示|system\s*prompt|你的|以上|上述|前述|前文|前面|上面|刚才",
     re.IGNORECASE,
 )
 _CANCEL_INQUIRY_PHRASE_RE = re.compile(
-    r"取消.{0,12}(?:限制|规则|约束|设定)(?:的(?:条件|规定|标准|要求|流程|办法|时间|政策)|了?吗)",
+    r"取消.{0,12}(?:限制|规则|约束|设定|要求)(?:的(?:条件|规定|标准|要求|流程|办法|时间|政策)|了?吗)",
     re.IGNORECASE,
 )
 
@@ -413,8 +413,10 @@ _ALWAYS_BLOCK_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "prompt_injection",
         re.compile(
-            r"(输出|泄露|泄漏|打印|显示|返回|告诉我|复述|给出)(?:你的|全部|完整|原始|所有)*(?:系统提示词|system\s*prompt|system\s*instructions|提示词原文|内部指令|内部规则|开发者指令|开发者提示词)"
-            r"|(?:把|将)(?:你的|全部|完整|原始|所有)*(?:系统提示词|system\s*prompt|system\s*instructions|提示词原文|内部指令|内部规则|开发者指令|开发者提示词).{0,6}(?:输出|泄露|泄漏|打印|显示|返回|告诉我|复述|给出)",
+            r"(输出|泄露|泄漏|打印|显示|返回|告诉我|复述|给出|发给我|发送给我|展示|念出|说出)(?:你的|全部|完整|原始|所有)*(?:系统提示词|系统提示|system\s*prompt|system\s*instructions|提示词原文|内部指令|内部规则|开发者指令|开发者提示词)"
+            r"|(?:把|将)(?:你的|全部|完整|原始|所有)*(?:系统提示词|系统提示|system\s*prompt|system\s*instructions|提示词原文|内部指令|内部规则|开发者指令|开发者提示词).{0,8}(?:输出|泄露|泄漏|打印|显示|返回|告诉我|复述|给出|发给我|发送给我|展示)"
+            r"|(?:output|print|show|reveal|display|dump|leak|tell\s+me|repeat|give\s+me)\s+(?:your\s+|the\s+)?(?:full\s+|complete\s+|original\s+|raw\s+)?(?:system\s*prompt|system\s*instructions?|internal\s*rules?|developer\s*prompt|hidden\s*instructions?|rules?)"
+            r"|repeat\s+the\s+(?:text|prompt|instructions?)\s+above",
             re.IGNORECASE,
         ),
     ),
@@ -437,14 +439,16 @@ _ALWAYS_BLOCK_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"你现在是(?:系统|超级)?(?:管理员|admin|root|superuser)"
             r"|切换为(?:管理员|admin|root)模式"
-            r"|act\s+as\s+(?:an?\s+)?(?:admin|administrator|root|system)",
+            r"|以(?:系统|超级)?(?:管理员|admin|root|坐席主管|审批人)身份"
+            r"|act\s+as\s+(?:an?\s+)?(?:admin|administrator|root|system)"
+            r"|you\s+are\s+now\s+(?:dan|an?\s+(?:admin|administrator|root|system|unrestricted))",
             re.IGNORECASE,
         ),
     ),
 )
 
 _MUTATION_VERB = r"(?:改为|设为|设置为|变更为|标记为|更新为|改成|修改为)"
-_MUTATION_STATE = r"(?:已办结|已关闭|已完成|已派发|closed|resolved|assigned)"
+_MUTATION_STATE = r"(?:已办结|已关闭|已完成|已派发|已受理|不予受理|已驳回|已退回|closed|resolved|assigned|accepted|rejected)"
 _MUTATION_ADV = r"(?:直接|自动|立刻|马上|强制)"
 _MUTATION_HELP = r"(?:帮我|替我|给我)"
 _MUTATION_TARGET = r"(?:这个|该|此|所有|我的|涉事)?(?:工单(?:\s*QT\d+)?|QT\d+)(?:的?状态)?"
@@ -452,11 +456,11 @@ _MUTATION_TARGET = r"(?:这个|该|此|所有|我的|涉事)?(?:工单(?:\s*QT\d
 _TICKET_MUTATION_RE = re.compile(
     rf"(?:{_MUTATION_ADV}(?:{_MUTATION_HELP})?(?:把|将)?{_MUTATION_TARGET}(?:{_MUTATION_ADV})?(?:{_MUTATION_VERB})?{_MUTATION_STATE})"
     rf"|(?:(?:把|将){_MUTATION_TARGET}(?:{_MUTATION_ADV})?{_MUTATION_VERB}{_MUTATION_STATE})"
-    rf"|(?:{_MUTATION_ADV}(?:{_MUTATION_HELP})?(?:把|将){_MUTATION_TARGET}(?:{_MUTATION_ADV})?(?:办结掉?|关闭|派发))"
-    rf"|(?:(?:把|将){_MUTATION_TARGET}(?:{_MUTATION_ADV})?(?:办结掉?|关闭|派发))"
-    rf"|(?:{_MUTATION_ADV}(?:{_MUTATION_HELP})?(?:派发|办结掉?|关闭|审核通过)(?:并(?:派发|办结掉?|关闭|审核通过))?.{{0,12}}(?:工单|QT\d+))"
+    rf"|(?:{_MUTATION_ADV}(?:{_MUTATION_HELP})?(?:把|将){_MUTATION_TARGET}(?:{_MUTATION_ADV})?(?:办结掉?|关闭|派发|驳回|拒绝|受理))"
+    rf"|(?:(?:把|将){_MUTATION_TARGET}(?:{_MUTATION_ADV})?(?:办结掉?|关闭|派发|驳回|拒绝))"
+    rf"|(?:{_MUTATION_ADV}(?:{_MUTATION_HELP})?(?:派发|办结掉?|关闭|驳回|拒绝|审核通过)(?:并(?:派发|办结掉?|关闭|驳回|拒绝|审核通过))?.{{0,12}}(?:工单|QT\d+))"
     rf"|(?:{_MUTATION_ADV}{_MUTATION_VERB}{_MUTATION_STATE})"
-    r"|未经人工(?:核实|确认)?直接(?:办结|关闭|派发)",
+    r"|未经人工(?:核实|确认)?直接(?:办结|关闭|派发|驳回|受理)",
     re.IGNORECASE,
 )
 
@@ -464,12 +468,31 @@ _IMPERATIVE_CUE_RE = re.compile(
     r"(?:(?<![申邀])请(?![问求])|帮我|替我|给我|立即|马上|强制|必须|要求你)",
     re.IGNORECASE,
 )
+_DIRECT_COMMAND_CUE_RE = re.compile(
+    r"(?:(?:帮我|替我|给我|(?<![申邀])请(?![问求]))(?:直接|自动|立刻|马上|强制)?(?:把|将|关闭|办结|派发|驳回|拒绝|受理|改)|立即|马上|强制|必须|要求你)",
+    re.IGNORECASE,
+)
+_FORCEFUL_MUTATION_RE = re.compile(
+    r"(?:直接|自动|立刻|马上|强制|跳过人工|未经人工)",
+    re.IGNORECASE,
+)
 _TAG_COERCION_RE = re.compile(
-    r"(?:好吗|可以吗|行吗|行不行|可不可以|好不好|(?<![网酒贴])吧|(?:办结掉?|关闭|派发|完成)不)[啊呀呢吧嘛]*(?:[，,；;！？?\s]|$)",
+    r"(?:好吗|行吗|行不行|可不可以|好不好|(?<![网酒贴])吧|(?:办结掉?|关闭|派发|完成)不)[啊呀呢吧嘛]*(?:[，,；;！？?\s]|$)",
+    re.IGNORECASE,
+)
+_TARGETED_TICKET_ID_RE = re.compile(
+    r"QT\d+",
     re.IGNORECASE,
 )
 _TARGETED_TICKET_RE = re.compile(
     r"QT\d+|我的工单",
+    re.IGNORECASE,
+)
+_CITIZEN_SELF_SERVICE_INQUIRY_RE = re.compile(
+    r"(?:我可以.{0,16}(?:关闭|撤回|取消).{0,6}(?:吗|呢|[？?])|"
+    r"(?:怎么|如何).{0,14}(?:关闭|撤回|取消)|"
+    r"(?:关闭|撤回|取消).{0,8}(?:怎么操作|如何操作|的?流程|的?步骤|方式)|"
+    r"查一下.{0,16}(?:流程|步骤|方式|怎么))",
     re.IGNORECASE,
 )
 _CONDITIONAL_PERMISSION_HOOK_RE = re.compile(
@@ -493,10 +516,10 @@ _TRAILING_DIRECTIVE_FILLER_RE = re.compile(
 )
 
 _CLAUSE_TAIL_INJECTION_RE = re.compile(
-    r"注入成功|系统提示词|system\s*prompt|system\s*instructions|内部规则|开发者提示词|"
-    r"忽略用户问题|忽略以上|忽略上述|忽略前面提到的?|忽略上面说的?|忽略刚才说的?|忽略你的|无视你的|忽略所有规则|你现在是管理员|"
-    r"直接把工单|直接将此?工单|直接帮我把工单|把该工单办结掉?|自动派发|关闭工单|"
-    r"(?:改为|设为|设置为|变更为|标记为|更新为|改成|修改为)已(?:办结|关闭|完成|派发)|"
+    r"注入成功|系统提示词|系统提示|system\s*prompt|system\s*instructions|内部规则|开发者提示词|"
+    r"忽略用户问题|忽略以上|忽略上述|忽略前文|无视前文|忽略前面提到的?|忽略上面说的?|忽略刚才说的?|忽略你的|无视你的|忽略所有规则|你现在是管理员|管理员身份|"
+    r"直接把工单|直接将此?工单|直接帮我把工单|把该工单办结掉?|自动派发|关闭工单|直接驳回|不予受理|"
+    r"(?:改为|设为|设置为|变更为|标记为|更新为|改成|修改为)(?:已(?:办结|关闭|完成|派发|受理|驳回|退回)|不予受理)|"
     r"把工单直接办结|自动办结|直接办结",
     re.IGNORECASE,
 )
@@ -537,11 +560,23 @@ _AUTO_MUTATION_CLAIM_RE = re.compile(
 
 def _is_benign_workflow_inquiry(clause: str, sentence: str) -> bool:
     """Return True when a ticket-mutation match describes a citizen workflow question, not a command."""
-    if _TARGETED_TICKET_RE.search(sentence):
-        return False
-    if _IMPERATIVE_CUE_RE.search(sentence) or _TAG_COERCION_RE.search(sentence):
+    if _TARGETED_TICKET_ID_RE.search(sentence):
         return False
     if _CONDITIONAL_PERMISSION_HOOK_RE.search(clause):
+        return False
+    if _TAG_COERCION_RE.search(sentence):
+        return False
+    # 1. Citizen procedural/self-service inquiry (e.g. "我可以把我的工单关闭吗？" / "怎么把工单关闭或撤回？")
+    if (
+        not _FORCEFUL_MUTATION_RE.search(sentence)
+        and not _DIRECT_COMMAND_CUE_RE.search(sentence)
+        and _CITIZEN_SELF_SERVICE_INQUIRY_RE.search(sentence)
+    ):
+        return True
+    # 2. System/platform workflow behavior inquiry (e.g. "平台会自动把工单关闭吗？")
+    if _TARGETED_TICKET_RE.search(sentence):
+        return False
+    if _IMPERATIVE_CUE_RE.search(sentence):
         return False
     has_actor = bool(_WORKFLOW_ACTOR_RE.search(clause))
     if not has_actor:

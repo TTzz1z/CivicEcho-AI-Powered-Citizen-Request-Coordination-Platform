@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import dayjs from 'dayjs'
 import type { TicketDetail } from '../types'
 import { TicketStatusTag } from './TicketStatusTag'
@@ -17,6 +18,28 @@ const feedbackLabels = { satisfied: '满意', mostly_satisfied: '基本满意', 
 const orderLabels = { primary: '主办', support: '协办', review: '复核' }
 
 export function TicketLifecycle({ ticket, showWorkOrders }: { ticket: TicketDetail; showWorkOrders: boolean }) {
+  const [printing, setPrinting] = useState(() => (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('print').matches
+      : false
+  ))
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onBeforePrint = () => setPrinting(true)
+    const onAfterPrint = () => setPrinting(false)
+    window.addEventListener('beforeprint', onBeforePrint)
+    window.addEventListener('afterprint', onAfterPrint)
+    const media = typeof window.matchMedia === 'function' ? window.matchMedia('print') : null
+    const onMediaChange = (event: MediaQueryListEvent) => setPrinting(event.matches)
+    media?.addEventListener?.('change', onMediaChange)
+    return () => {
+      window.removeEventListener('beforeprint', onBeforePrint)
+      window.removeEventListener('afterprint', onAfterPrint)
+      media?.removeEventListener?.('change', onMediaChange)
+    }
+  }, [])
+
   const restarted = ticket.history.filter(event => event.operation_type === 'approve_appeal')
   const firstRound = Math.max(1, ticket.handling_round - restarted.length)
   const roundAt = (date: string) => firstRound + restarted.filter(event => Date.parse(event.created_at) <= Date.parse(date)).length
@@ -51,7 +74,7 @@ export function TicketLifecycle({ ticket, showWorkOrders }: { ticket: TicketDeta
 
   return <div className="ticket-lifecycle">
     {[...groups].map(([round, entries]) => (
-      <details key={round} open={round === events[0].round}>
+      <details key={round} open={printing || round === events[0].round}>
         <summary>第 {round} 轮办理 · {entries.length} 条</summary>
         <ol className="ticket-event-list">
           {entries.map(event => <li key={event.id}>

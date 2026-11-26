@@ -40,12 +40,10 @@ test.describe('智能对话建单 - 草稿模式', () => {
 
     const submitBtn = page.getByRole('button', { name: '确认提交工单' })
     if (!(await submitBtn.isEnabled())) {
-      // Edit the first missing required field via its descriptions-item row.
-      const pendingRow = page.locator('.draft-panel .ant-descriptions-item').filter({ hasText: '待补充' }).first()
-      await pendingRow.getByRole('button').first().click()
-      const fieldInput = page.locator('.draft-panel input, .draft-panel textarea').first()
-      await fieldInput.fill('和平路小学门口')
-      await fieldInput.blur()
+      const locInput = page.locator('.draft-panel').getByLabel('发生地点', { exact: true })
+      if (!(await locInput.inputValue()).trim()) {
+        await locInput.fill('和平路小学门口')
+      }
       await expect(submitBtn).toBeEnabled({ timeout: 5_000 })
     }
 
@@ -61,11 +59,10 @@ test.describe('智能对话建单 - 草稿模式', () => {
 
     const submitBtn = page.getByRole('button', { name: '确认提交工单' })
     if (!(await submitBtn.isEnabled())) {
-      const pendingRow = page.locator('.draft-panel .ant-descriptions-item').filter({ hasText: '待补充' }).first()
-      await pendingRow.getByRole('button').first().click()
-      const fieldInput = page.locator('.draft-panel input, .draft-panel textarea').first()
-      await fieldInput.fill('幸福路社区3号楼旁')
-      await fieldInput.blur()
+      const locInput = page.locator('.draft-panel').getByLabel('发生地点', { exact: true })
+      if (!(await locInput.inputValue()).trim()) {
+        await locInput.fill('幸福路社区3号楼旁')
+      }
       await expect(submitBtn).toBeEnabled({ timeout: 5_000 })
     }
     await submitBtn.click()
@@ -79,14 +76,12 @@ test.describe('智能对话建单 - 草稿模式', () => {
     await sendChatAndWait(page, '我要咨询路灯报修的具体流程，请帮我创建咨询工单')
 
     await expect(page.locator('.draft-panel')).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByText('咨询').first()).toBeVisible()
+    await expect(page.locator('.draft-panel').getByRole('radio', { name: '咨询' })).toBeVisible()
 
     const submitBtn = page.getByRole('button', { name: '确认提交工单' })
     if (!(await submitBtn.isEnabled())) {
-      await page.getByRole('button', { name: '编辑发生地点' }).click()
-      const locInput = page.getByLabel('发生地点', { exact: true })
+      const locInput = page.locator('.draft-panel').getByLabel('发生地点', { exact: true })
       await locInput.fill('不适用')
-      await locInput.blur()
       await expect(submitBtn).toBeEnabled({ timeout: 5_000 })
     }
 

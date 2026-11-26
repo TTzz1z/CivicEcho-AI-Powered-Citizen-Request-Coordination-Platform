@@ -3,7 +3,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { App, ConfigProvider } from 'antd'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { listNotifications, streamNotifications, type NotificationStreamCallbacks } from '../api/aftercare'
+import { listNotifications, readAllNotifications, streamNotifications, type NotificationStreamCallbacks } from '../api/aftercare'
 import { ApiError, tokenStore } from '../api/client'
 import { renderApp } from '../test/render'
 import type { NotificationItem, User } from '../types'
@@ -14,6 +14,7 @@ vi.mock('../api/aftercare', async () => {
   return {
     ...actual,
     listNotifications: vi.fn().mockResolvedValue({ items: [], page: 1, page_size: 6, total: 0, unread_count: 0 }),
+    readAllNotifications: vi.fn().mockResolvedValue({ read_count: 2 }),
     streamNotifications: vi.fn(),
   }
 })
@@ -260,5 +261,31 @@ describe('WorkspaceNotifications', () => {
 
     expect(screen.getByRole('button', { name: '通知，1 条未读' })).toBeInTheDocument()
     expect(await screen.findByText('新通知：实时到达的新通知')).toBeInTheDocument()
+  })
+
+  it('shows SSE live connection pill and supports 全部已读 in notification drawer', async () => {
+    vi.mocked(listNotifications).mockResolvedValue({
+      items: [sampleNotification('n-unread', '未读工单通知')],
+      page: 1,
+      page_size: 6,
+      total: 1,
+      unread_count: 1,
+    })
+    vi.mocked(streamNotifications).mockImplementationOnce(cb => {
+      cb.onOpen?.()
+      return new Promise(() => {})
+    })
+
+    const { fireEvent } = await import('@testing-library/react')
+    renderApp(<MemoryRouter><WorkspaceNotifications user={citizenUser} /></MemoryRouter>)
+    const bell = await screen.findByRole('button', { name: '通知，1 条未读' })
+    fireEvent.click(bell)
+
+    expect(await screen.findByText('实时连接')).toBeInTheDocument()
+    const markAllBtn = screen.getByRole('button', { name: /全部已读/ })
+    expect(markAllBtn).toBeEnabled()
+    fireEvent.click(markAllBtn)
+
+    await waitFor(() => expect(readAllNotifications).toHaveBeenCalledTimes(1))
   })
 })

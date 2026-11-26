@@ -1140,30 +1140,98 @@ def _shanghai_day_anchor(now: datetime, days_ago: int, hour: int = 10, minute: i
 
 
 def _build_demo_pdf_bytes(heading: str, body_lines: list[str]) -> bytes:
-    """Build a valid single-page PDF 1.4 parseable by pypdf and pdfjs-dist."""
+    """Build a structured single-page PDF 1.4 document parseable by pypdf and pdfjs-dist.
+
+    Uses standard Type1 Helvetica/Helvetica-Bold/Courier fonts so pdfjs-dist renders
+    cleanly everywhere without missing CJK CMap tofu glyphs.
+    """
     def _esc(text: str) -> str:
-        return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        safe = text.encode("latin-1", errors="replace").decode("latin-1")
+        return safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    rows: list[tuple[str, str]] = []
+    notes: list[str] = []
+    for raw in body_lines:
+        if ":" in raw:
+            k, v = raw.split(":", 1)
+            rows.append((k.strip(), v.strip()))
+        else:
+            notes.append(raw.strip())
 
     stream_cmds = [
-        "0.11 0.27 0.53 rg",
-        "48 770 499 42 re f",
+        # Page background subtle frame
+        "0.98 0.99 1.0 rg 36 36 523 770 re f",
+        "0.82 0.86 0.92 RG 0.75 w 36 36 523 770 re S",
+        # Navy official header banner
+        "0.09 0.24 0.48 rg 36 742 523 64 re f",
+        "0.78 0.62 0.24 rg 36 738 523 4 re f",
         "1 1 1 rg",
-        f"BT /F1 15 Tf 62 786 Td ({_esc(heading)}) Tj ET",
-        "0.15 0.18 0.22 rg",
-        "48 748 499 1 re f",
+        "BT /F2 11 Tf 54 786 Td (CIVICECHO MUNICIPAL SERVICE ARCHIVE  |  VERIFIED RECORD) Tj ET",
+        f"BT /F2 15 Tf 54 760 Td ({_esc(heading)}) Tj ET",
+        # Metadata section title
+        "0.09 0.24 0.48 rg",
+        "BT /F2 11 Tf 54 712 Td (1. CASE METADATA & FIELD VERIFICATION SUMMARY) Tj ET",
+        "0.82 0.86 0.92 RG 0.6 w 54 704 m 541 704 l S",
     ]
-    y = 720
-    for idx, line in enumerate(body_lines):
-        size = 11 if idx == 0 else 10
-        stream_cmds.append(f"BT /F1 {size} Tf 56 {y} Td ({_esc(line)}) Tj ET")
+
+    y = 680
+    for idx, (label, val) in enumerate(rows):
+        if idx % 2 == 0:
+            stream_cmds.append(f"0.94 0.96 0.99 rg 54 {y - 6} 487 22 re f")
+        stream_cmds.append(f"0.84 0.88 0.93 RG 0.5 w 54 {y - 6} 487 22 re S")
+        stream_cmds.append(f"0.84 0.88 0.93 RG 0.5 w 196 {y - 6} m 196 {y + 16} l S")
+        stream_cmds.append("0.20 0.27 0.36 rg")
+        stream_cmds.append(f"BT /F2 9.5 Tf 62 {y + 2} Td ({_esc(label)}) Tj ET")
+        stream_cmds.append("0.10 0.14 0.20 rg")
+        stream_cmds.append(f"BT /F1 9.5 Tf 206 {y + 2} Td ({_esc(val[:72])}) Tj ET")
+        y -= 24
+
+    y -= 14
+    stream_cmds.extend([
+        "0.09 0.24 0.48 rg",
+        f"BT /F2 11 Tf 54 {y} Td (2. INSPECTION CHECKLIST & EVIDENCE INTEGRITY) Tj ET",
+        f"0.82 0.86 0.92 RG 0.6 w 54 {y - 8} m 541 {y - 8} l S",
+    ])
+    y -= 28
+    checklist = notes or [
+        "[VERIFIED] On-site measurements & photographic coordinates logged in case ledger.",
+        "[VERIFIED] Malware scan passed (engine=seed-verified, status=clean).",
+        "[VERIFIED] Advisory-only governance boundary enforced; human review recorded.",
+        "[VERIFIED] Archived to CivicEcho object storage with SHA-256 integrity digest.",
+    ]
+    for item in checklist:
+        stream_cmds.append("0.13 0.48 0.28 rg")
+        stream_cmds.append(f"56 {y + 1} 6 6 re f")
+        stream_cmds.append("0.14 0.18 0.24 rg")
+        stream_cmds.append(f"BT /F1 9.5 Tf 70 {y} Td ({_esc(item[:86])}) Tj ET")
         y -= 20
+
+    # Official vector stamp box (bottom right)
+    stream_cmds.extend([
+        "0.74 0.16 0.18 RG 1.4 w 390 112 148 54 re S",
+        "0.74 0.16 0.18 RG 0.6 w 394 116 140 46 re S",
+        "0.74 0.16 0.18 rg",
+        "BT /F2 9.5 Tf 412 146 Td (CIVICECHO ARCHIVE) Tj ET",
+        "BT /F3 8.5 Tf 406 131 Td (STATUS: SCAN CLEAN) Tj ET",
+        "BT /F3 8.0 Tf 406 120 Td (INTEGRITY: SHA-256) Tj ET",
+        # Signature & archive footer
+        "0.15 0.20 0.28 rg",
+        "BT /F1 9.0 Tf 54 146 Td (Prepared By: Municipal Field Operations & Intake Desk) Tj ET",
+        "BT /F1 9.0 Tf 54 130 Td (Review Policy: Human Verification Required Before Closure) Tj ET",
+        "0.82 0.86 0.92 RG 0.6 w 54 88 m 541 88 l S",
+        "0.42 0.48 0.56 rg",
+        "BT /F3 8.0 Tf 54 70 Td (Document Standard: CivicEcho v2 PDF/1.4  |  Page 1 of 1  |  Read-Only Preview Copy) Tj ET",
+    ])
+
     stream_bytes = ("\n".join(stream_cmds) + "\n").encode("latin-1")
 
     objects: list[bytes] = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R >> >> /Contents 7 0 R >>",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>",
         b"<< /Length " + str(len(stream_bytes)).encode("ascii") + b" >>\nstream\n" + stream_bytes + b"endstream",
     ]
 
@@ -1208,6 +1276,34 @@ def _build_demo_png_bytes(width: int = 160, height: int = 120) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
 
 
+def _ensure_demo_categories(db, department_ids: dict[str, int]) -> None:
+    """Idempotently ensure healthcare category hierarchy exists for realistic demo classification."""
+    health_dept_id = department_ids.get("health")
+    specs = (
+        ("YLWS", "医疗卫生", None, 1, health_dept_id, 120, 4320),
+        ("YLWS-JCYF", "基层医疗", "YLWS", 2, health_dept_id, 120, 2880),
+        ("YLWS-JCYF-YM", "疫苗接种咨询", "YLWS-JCYF", 3, health_dept_id, 120, 2880),
+    )
+    by_code = {cat.code: cat for cat in db.scalars(select(CategoryModel)).all()}
+    for code, name, parent_code, level, default_dept_id, accept_sla, resolve_sla in specs:
+        if code in by_code:
+            continue
+        parent_id = by_code[parent_code].id if parent_code and parent_code in by_code else None
+        cat = CategoryModel(
+            code=code,
+            name=name,
+            parent_id=parent_id,
+            level=level,
+            default_department_id=default_dept_id,
+            accept_sla_minutes=accept_sla,
+            resolve_sla_minutes=resolve_sla,
+            is_active=True,
+        )
+        db.add(cat)
+        db.flush()
+        by_code[code] = cat
+
+
 def _seed_demo_lifecycle(
     db,
     users: dict[str, UserModel],
@@ -1215,6 +1311,9 @@ def _seed_demo_lifecycle(
 ) -> dict[str, int]:
     """Seed 18 realistic municipal tickets across 14 days and full sub-modules (demo/dev only)."""
     now = datetime.now(timezone.utc)
+    if users["citizen_local"].phone is None:
+        users["citizen_local"].phone = "13800138000"
+    _ensure_demo_categories(db, department_ids)
     categories_by_code = {
         cat.code: cat.id for cat in db.scalars(select(CategoryModel)).all()
     }
@@ -1299,11 +1398,11 @@ def _seed_demo_tickets(
             "ticket_id": "QTDEMO000000000001",
             "idempotency_key": "seed-demo-ticket-0001",
             "request_type": "咨询",
-            "description": "演示数据：社区公共服务办理时间咨询",
-            "location": "幸福路社区",
-            "event": "公共服务大厅便民窗口咨询",
+            "description": "咨询幸福路社区党群服务中心周末延时错时办理社保与居住证业务的具体时段及预约方式。",
+            "location": "幸福路社区党群服务中心",
+            "event": "社区便民服务窗口周末延时时段咨询",
             "occurred_at_text": "工作日 09:00-17:00",
-            "target": "社区便民服务中心",
+            "target": "幸福路社区便民服务中心",
             "contact": "13800138001",
             "source": "seed",
             "priority": "normal",
@@ -1319,8 +1418,8 @@ def _seed_demo_tickets(
             "resolve_due_at": now + timedelta(hours=48),
             "version": 3,
             "history": [
-                ("accept", "pending", "accepted", agent_id, "演示坐席受理", "public", t1_accepted),
-                ("process", "assigned", "processing", dept_user_id, "演示部门处理中", "public", t1_accepted + timedelta(minutes=20)),
+                ("accept", "pending", "accepted", agent_id, "坐席核验受理并登记咨询事项", "public", t1_accepted),
+                ("process", "assigned", "processing", dept_user_id, "综合受理窗口正在核对周末延时排班表", "public", t1_accepted + timedelta(minutes=20)),
             ],
             "work_orders": [
                 {
@@ -1329,11 +1428,11 @@ def _seed_demo_tickets(
                     "status": "processing",
                     "department_id": _dept("general-intake"),
                     "assignee_user_id": dept_user_id,
-                    "instructions": "演示主办任务",
+                    "instructions": "核实幸福路社区党群服务中心周末延时服务时段及线上预约方式并答复市民。",
                     "accepted_at": t1_accepted,
                     "history": [
                         ("create", None, "pending", agent_id, "派发综合受理主办工单", t1_accepted),
-                        ("start", "pending", "processing", dept_user_id, "部门人员开始办理", t1_accepted + timedelta(minutes=20)),
+                        ("start", "pending", "processing", dept_user_id, "部门人员开始核实社区排班", t1_accepted + timedelta(minutes=20)),
                     ],
                 },
             ],
@@ -1859,7 +1958,7 @@ def _seed_demo_tickets(
             "status": "resolved",
             "creator_user_id": citizen_id,
             "assigned_department_id": _dept("health"),
-            "category_id": _cat("CSGL-GGSS-LD"),
+            "category_id": _cat("YLWS-JCYF-YM"),
             "collaboration_status": "completed",
             "resolution_summary": "已核实并向市民公布南湖社区卫生服务中心接种时间及线上线下双通道预约方式。",
             "resolution_measures": "核对卫健基层科最新门诊排班，明确周六上午 08:30-11:30 开放老年人专场接种。",
@@ -2214,6 +2313,15 @@ def _seed_demo_tickets(
             db.flush()
         else:
             # Idempotently enrich missing SLA/category/collaboration metadata (e.g. legacy QTDEMO000000000001).
+            if tid == "QTDEMO000000000001" and ticket.description == "演示数据：社区公共服务办理时间咨询":
+                ticket.description = spec["description"]
+                ticket.location = spec["location"]
+                ticket.event = spec["event"]
+                ticket.target = spec["target"]
+                ticket.creator_user_id = spec["creator_user_id"]
+            if tid == "QT2026110000000013" and spec.get("category_id") is not None:
+                if ticket.category_id != spec["category_id"]:
+                    ticket.category_id = spec["category_id"]
             if ticket.category_id is None and spec.get("category_id") is not None:
                 ticket.category_id = spec["category_id"]
             if ticket.accept_due_at is None and spec.get("accept_due_at") is not None:
@@ -2331,22 +2439,28 @@ def _seed_demo_attachments(
         S3Error = None  # type: ignore[assignment]
 
     road_pdf = _build_demo_pdf_bytes(
-        "CivicEcho Evidence - Road Damage Report",
+        "Field Measurement Report - Municipal Road Settlement",
         [
             "Ticket ID: QT2026110000000004",
-            "Location: Renmin West Rd #88 Bus Stop Bike Lane",
-            "Category: Municipal Road Surface Settlement",
-            "Status: Citizen Uploaded Evidence (Seed Verified)",
+            "Filing Date: 2026-11-25  |  Priority: Expedited",
+            "Location: Renmin West Rd #88 Bus Stop Non-Motorized Lane",
+            "Category: Urban Management / Public Facilities / Road Damage",
+            "Measured Defect: Length 2.1m x Width 0.85m, Depth 4.5cm Settlement",
+            "Uploader Role: Citizen Evidence Upload (Public Visibility)",
+            "Malware Scan: Clean (seed-verified)",
         ],
     )
     site_png = _build_demo_png_bytes()
     power_pdf = _build_demo_pdf_bytes(
-        "CivicEcho Official Inspection - Power Repair",
+        "Official Inspection Certificate - Corridor Power Repair",
         [
             "Ticket ID: QT2026110000000010",
-            "Location: Xuefu Alley #14 Unit 2 Corridor Panel",
-            "Action: Replaced 32A RCD Breaker and Moisture Terminals",
-            "Result: Corridor Lighting Restored - Ready for Review",
+            "Filing Date: 2026-11-20  |  Priority: Expedited",
+            "Location: Xuefu Alley #14 Unit 2 Corridor Distribution Panel",
+            "Department: General Intake / Municipal Power Coordination",
+            "Corrective Action: Replaced 32A RCD Breaker & Sealed Moisture Terminals",
+            "Verification Test: 220V Stable, Emergency & Corridor Lights Restored",
+            "Review Status: Submitted to Agent Desk (Awaiting Final Review)",
         ],
     )
 

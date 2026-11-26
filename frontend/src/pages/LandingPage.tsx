@@ -1,5 +1,4 @@
 import { useRef, useState, type KeyboardEvent } from 'react'
-import { Button } from 'antd'
 import { ArrowRightOutlined, CommentOutlined } from '@ant-design/icons'
 import { Link } from 'react-router-dom'
 import { BrandMark } from '../components/BrandMark'
@@ -148,8 +147,8 @@ export function LandingPage() {
               <span className="ce-landing-brand-en">CivicEcho</span>
             </Link>
             <div className="ce-landing-nav-actions">
-              <Button href="/login" type="text">账号登录</Button>
-              <Button href="/chat" type="primary">{demoMode ? '开始体验' : '访客对话'}</Button>
+              <Link to="/login" className="ce-landing-btn ce-landing-btn-text">账号登录</Link>
+              <Link to="/chat" className="ce-landing-btn ce-landing-btn-primary">{demoMode ? '开始体验' : '访客对话'}</Link>
             </div>
           </div>
         </nav>
@@ -172,8 +171,8 @@ export function LandingPage() {
           </p>
 
           <div className="ce-landing-cta">
-            <Button href="/chat" size="large" type="primary" icon={<CommentOutlined />}>访客智能对话</Button>
-            <Button href="/login" size="large">账号登录 <ArrowRightOutlined /></Button>
+            <Link to="/chat" className="ce-landing-btn ce-landing-btn-primary ce-landing-btn-lg"><CommentOutlined aria-hidden /> 访客智能对话</Link>
+            <Link to="/login" className="ce-landing-btn ce-landing-btn-default ce-landing-btn-lg">账号登录 <ArrowRightOutlined aria-hidden /></Link>
           </div>
 
           <p className="ce-landing-visitor-note">
@@ -361,6 +360,58 @@ export function LandingPage() {
           <footer className="ce-landing-footer">
             <span>倾听助手 CivicEcho · 政务诉求协同演示平台</span>
             <span>工程演示项目 · 所有数据均为演示种子数据，不接入真实政务系统</span>
+          </footer>
+        </div>
+      </section>}
+
+      {!demoMode && <section className="ce-bento-band" aria-labelledby="service-overview-title">
+        <div className="ce-bento-inner">
+          <div className="ce-bento-head">
+            <div>
+              <div className="ce-micro-eyebrow">PUBLIC SERVICE CAPABILITIES</div>
+              <h2 id="service-overview-title">透明、高效、可追溯的政务诉求服务</h2>
+            </div>
+            <span className="ce-bento-stack">Advisory AI · 人工审核确认 · 全链路可追溯</span>
+          </div>
+
+          <div className="ce-prod-grid">
+            <article className="ce-bento-card">
+              <div>
+                <div className="ce-bento-title-row">
+                  <h3>对话式诉求登记</h3>
+                  <span className="ce-bento-tag">在线受理</span>
+                </div>
+                <p>自然语言描述问题，系统自动整理诉求要素生成结构化草稿，由市民核对无误后提交建单。</p>
+              </div>
+              <Link className="ce-showcase-link" to="/chat">开始访客对话 →</Link>
+            </article>
+
+            <article className="ce-bento-card">
+              <div>
+                <div className="ce-bento-title-row">
+                  <h3>政策依据溯源问答</h3>
+                  <span className="ce-bento-tag accent">文号可查</span>
+                </div>
+                <p>基于公开发布的政策文件与办事指南实时检索，每条答复附发文机关、文号与原文摘录，无依据不编造。</p>
+              </div>
+              <Link className="ce-showcase-link" to="/login">登录查询政策 →</Link>
+            </article>
+
+            <article className="ce-bento-card">
+              <div>
+                <div className="ce-bento-title-row">
+                  <h3>全程进度与满意度闭环</h3>
+                  <span className="ce-bento-tag">人工审核</span>
+                </div>
+                <p>跨部门协同办理与时限透明公开，市民可随时查看进度、确认办结或在线发起申诉复核。</p>
+              </div>
+              <Link className="ce-showcase-link" to="/login">登录查看我的工单 →</Link>
+            </article>
+          </div>
+
+          <footer className="ce-landing-footer">
+            <span>倾听助手 CivicEcho · 市民诉求受理与跨部门协同服务</span>
+            <span>AI 仅提供只读辅助建议，诉求受理、派发与办结均由工作人员人工确认</span>
           </footer>
         </div>
       </section>}

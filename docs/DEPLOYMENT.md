@@ -77,7 +77,7 @@ docker compose pull --ignore-buildable
 docker compose build
 docker compose up -d --wait --remove-orphans
 
-docker compose exec -T backend alembic current   # 期望 0032 (head)
+docker compose exec -T backend alembic current   # 期望 0033 (head)
 Invoke-RestMethod http://127.0.0.1:8001/health/ready
 ```
 

@@ -32,8 +32,8 @@ jobs:
   static-checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
@@ -41,8 +41,8 @@ jobs:
             backend/requirements-dev.txt
             backend/requirements.lock.txt
       - run: python -m pip install ruff==0.8.6
-      - run: python -m compileall -q backend/app backend/tests
-      - run: ruff check --select E9,F63,F7,F82 backend/app backend/tests
+      - run: python -m compileall -q backend/app backend/tests backend/migrations backend/scripts
+      - run: ruff check --select E9,F63,F7,F82 backend/app backend/tests backend/migrations backend/scripts
       - run: docker compose config -q
 
   frontend-tests:
@@ -51,8 +51,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -60,7 +60,19 @@ jobs:
       - run: npm ci
       - run: npm run lint:types
       - run: npm test
-      - run: npm run build
+      - name: Build production bundle (VITE_DEMO_MODE=false) and verify zero demo copy
+        env:
+          VITE_DEMO_MODE: "false"
+        run: |
+          npm run build
+          if grep -En 'citizen_local|agent_local|department_local|admin_local|演示账号|Demo Environment|\?demo=' dist/index.html dist/assets/*.js; then
+            echo "Production bundle leaked demo account or demo copy!" >&2
+            exit 1
+          fi
+      - name: Build demo bundle (VITE_DEMO_MODE=true)
+        env:
+          VITE_DEMO_MODE: "true"
+        run: npm run build
 
   backend-tests:
     runs-on: ubuntu-latest
@@ -79,8 +91,8 @@ jobs:
       DATABASE_URL: postgresql+psycopg://tingting_ci:ci-only-postgres-password@localhost:5432/tingting_ci
       RUN_ISOLATED_MODEL_TEST: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
@@ -96,8 +108,8 @@ jobs:
   e2e-smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -115,8 +127,8 @@ jobs:
     timeout-minutes: 60
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -134,14 +146,14 @@ jobs:
       PIP_DEFAULT_TIMEOUT: "120"
       PIP_RETRIES: "10"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: |
             backend/requirements.lock.txt
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Install pip-audit
@@ -169,7 +181,7 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker compose up -d --build --wait
       - run: docker compose exec -T -e SEED_PASSWORD -e SEED_PROFILE=demo backend python -m app.seed
       - run: docker compose exec -T -e SEED_PASSWORD backend python -m scripts.verify_r4_business_loops
@@ -196,7 +208,8 @@ jobs:
       OBJECT_STORAGE_BUCKET: tingting-attachments
       KB_UPLOAD_BUCKET: tingting-kb
       OBJECT_STORAGE_SECURE: "false"
-      CORS_ORIGINS: https://localhost
+      SITE_ADDRESS: "http://:80"
+      CORS_ORIGINS: https://localhost,http://127.0.0.1:8088
       APP_ENV: production
       MALWARE_SCAN_MODE: clamd
       MALWARE_SCAN_URL: clamav:3310
@@ -204,7 +217,7 @@ jobs:
       COMPOSE_HTTP_TIMEOUT: "600"
       DOCKER_CLIENT_TIMEOUT: "600"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Write .env.prod for CI
         run: |
           printf '%s\n' \
@@ -212,8 +225,8 @@ jobs:
             'SERVICE_API_TOKEN=ci-prod-service-token-at-least-32-chars' \
             'POSTGRES_PASSWORD=CiProdPgSecret9f3a2b7c1d4e5f60' \
             'APP_ENV=production' \
-            'SITE_ADDRESS=localhost' \
-            'CORS_ORIGINS=https://localhost' \
+            'SITE_ADDRESS=http://:80' \
+            'CORS_ORIGINS=https://localhost,http://127.0.0.1:8088' \
             'POSTGRES_DB=tingting' \
             'POSTGRES_USER=tingting' \
             'OBJECT_STORAGE_ACCESS_KEY=ciProdStorageUser' \
@@ -236,9 +249,10 @@ jobs:
           # Pre-build/pull outside `compose up` — a single up --build on GHA often hits
           # COMPOSE_HTTP_TIMEOUT (~5m) while pip-installing the backend image.
           docker pull pgvector/pgvector:pg16
-          compose pull object-storage
+          compose pull object-storage caddy
           docker build -f Dockerfile.clamav-mock -t tingting-clamav-mock:ci .
           docker build --build-arg "CI_CACHEBUST=${GITHUB_SHA}" -f Dockerfile.backend -t tingting-ci-backend:ci .
+          compose build frontend
           # Guard against stale Settings that still require OBJECT_STORAGE_SECURE=true.
           docker run --rm tingting-ci-backend:ci python -c "import inspect; from app.config import Settings; src=inspect.getsource(Settings.reject_weak_production_secrets); assert 'OBJECT_STORAGE_SECURE must be true' not in src, src; print('settings-guard-ok')"
           # Core production path only (avoid frontend stack flakiness on runners).
@@ -320,7 +334,7 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.ci-prod.yml --env-file .env.prod logs --no-color --tail=300 >> production-compose-diagnostics.txt || true
       - name: Upload compose diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: production-compose-diagnostics
           path: production-compose-diagnostics.txt
@@ -379,5 +393,37 @@ jobs:
           print({"status": result.status, "detail": result.detail, "engine": result.engine})
           assert result.status == "infected", result
           PY
+      - name: Verify production gateway (frontend + Caddy) blocks /docs and /metrics
+        run: |
+          set -eux
+          compose() {
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.ci-prod.yml --env-file .env.prod "$@"
+          }
+          compose up -d --no-build --no-deps frontend caddy
+          gateway_ready=0
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/healthz || echo 000)
+            if [ "$code" = "200" ]; then
+              gateway_ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$gateway_ready" != "1" ]; then
+            compose ps -a || true
+            compose logs --no-color --tail=120 frontend caddy || true
+            exit 1
+          fi
+          for path in /healthz / /api/v1/system/health; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8088${path}")
+            echo "GET ${path} -> ${code}"
+            [ "$code" = "200" ]
+          done
+          for blocked in /docs /docs/ /redoc /redoc/ /openapi.json /metrics; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8088${blocked}")
+            echo "GET ${blocked} -> ${code}"
+            [ "$code" = "404" ]
+          done
+          compose exec -T frontend sh -c "if grep -En 'citizen_local|agent_local|department_local|admin_local|演示账号|Demo Environment|\\?demo=' /usr/share/nginx/html/index.html /usr/share/nginx/html/assets/*.js; then exit 1; fi"
       - if: always()
         run: docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.ci-prod.yml --env-file .env.prod logs --no-color --tail=200 && docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.ci-prod.yml --env-file .env.prod down -v

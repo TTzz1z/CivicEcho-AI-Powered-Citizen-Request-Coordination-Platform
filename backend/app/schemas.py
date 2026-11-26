@@ -841,6 +841,7 @@ class UserRead(BaseModel):
     id: int
     username: str
     display_name: str
+    phone: Optional[str] = None
     role: str
     department_id: Optional[int]
     is_active: bool

@@ -177,4 +177,42 @@ describe('chatStorage privacy', () => {
     expect(onClear).toHaveBeenCalled()
     unsubscribe()
   })
+
+  it('strips Markdown syntax from conversation titles and previews on write and read', async () => {
+    const {
+      loadConversationIndex,
+      stripMarkdownForPreview,
+      touchConversationFromMessages,
+    } = await import('./chatStorage')
+
+    expect(stripMarkdownForPreview('## 1. 简明结论\n**可以申请**，详见 `社保办法`：\n> - 携带身份证')).toBe(
+      '简明结论 可以申请，详见 社保办法： 携带身份证',
+    )
+    expect(stripMarkdownForPreview('幸福路3号楼路灯坏了')).toBe('幸福路3号楼路灯坏了')
+
+    const sender = 'web-user-md'
+    touchConversationFromMessages(sender, 'sess-md', [
+      { side: 'user', text: '## **社保补贴**如何申请？' },
+      { side: 'bot', text: '## 1. 简明结论\n**符合条件**的就业困难人员可申请`社保补贴`。' },
+    ])
+    const items = loadConversationIndex(sender)
+    expect(items[0]?.title).toBe('社保补贴如何申请？')
+    expect(items[0]?.preview).toBe('简明结论 符合条件的就业困难人员可申请社保补贴。')
+    expect(items[0]?.preview).not.toContain('##')
+    expect(items[0]?.preview).not.toContain('**')
+    expect(items[0]?.preview).not.toContain('`')
+
+    // Pre-existing cached index with raw Markdown is also cleaned on read
+    localStorage.setItem(
+      `tingting_chat_index_${sender}`,
+      JSON.stringify({
+        v: 1,
+        savedAt: Date.now(),
+        data: [{ id: 'legacy-md', title: '### 政策咨询', preview: '## 1. 简明结论 **测试**', updatedAt: Date.now() }],
+      }),
+    )
+    const cleaned = loadConversationIndex(sender)
+    expect(cleaned[0]?.title).toBe('政策咨询')
+    expect(cleaned[0]?.preview).toBe('简明结论 测试')
+  })
 })

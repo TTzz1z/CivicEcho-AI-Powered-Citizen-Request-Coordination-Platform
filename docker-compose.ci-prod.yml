@@ -31,4 +31,4 @@ services:
     pull_policy: never
   caddy:
     ports: !override
-      - "8088:80"
+      - "127.0.0.1:8088:80"

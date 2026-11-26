@@ -1,0 +1,324 @@
+/* Wave 1 Citizen & Detail Experience Polish (CivicEcho Monochrome + Cobalt) */
+
+/* 1. ChatPage compact notice strip (visitor / non-citizen / bind-failed only) */
+.ce-chat-notice {
+  margin-top: 10px;
+  padding: 8px 14px;
+  border-radius: var(--ce-radius, 10px);
+  border: 1px solid var(--ce-line);
+  background: var(--ce-soft, #fafafb);
+  color: var(--ce-ink-2, #27272a);
+  font-size: 13px;
+  line-height: 1.45;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ce-chat-notice-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.ce-chat-notice-badge {
+  font-weight: 600;
+  color: var(--ce-ink, #09090b);
+  white-space: nowrap;
+}
+
+.ce-chat-notice.is-warn {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+.ce-chat-notice.is-warn .ce-chat-notice-badge {
+  color: #92400e;
+}
+
+.ce-chat-notice.is-error {
+  background: #fff1f2;
+  border-color: #fecdd3;
+  color: #9f1239;
+}
+
+.ce-chat-notice.is-error .ce-chat-notice-badge {
+  color: #9f1239;
+}
+
+.ce-chat-notice a {
+  color: var(--ce-accent, #2563eb);
+  font-weight: 500;
+}
+
+/* 2. CitizenPreReview direct-edit controls (matching TicketDraftPanel) */
+.ce-cobalt-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--ce-accent, #2563eb);
+  background: var(--ce-accent-soft, rgba(37, 99, 235, 0.08));
+  border: 1px solid rgba(37, 99, 235, 0.22);
+}
+
+.ce-prereview-pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ce-prereview-pill {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid var(--ce-line-strong, rgba(9, 9, 11, 0.14));
+  background: #ffffff;
+  color: var(--ce-ink-2, #27272a);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.ce-prereview-pill:hover {
+  border-color: var(--ce-ink, #09090b);
+  color: var(--ce-ink, #09090b);
+}
+
+.ce-prereview-pill.is-active {
+  background: var(--ce-primary, #09090b);
+  border-color: var(--ce-primary, #09090b);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.ce-prereview-pill:focus-visible {
+  outline: 2px solid var(--ce-focus, #2563eb);
+  outline-offset: 1px;
+}
+
+.ce-prereview-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+  margin-top: 14px;
+}
+
+@media (max-width: 640px) {
+  .ce-prereview-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ce-prereview-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ce-prereview-label {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ce-ink-2, #27272a);
+}
+
+.ce-prereview-missing-tip {
+  font-size: 12px;
+  color: #b45309;
+  line-height: 1.45;
+}
+
+.ce-prereview-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+
+.ce-prereview-banner.is-warn {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+}
+
+.ce-prereview-banner.is-ok {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+}
+
+.ce-prereview-meta-strip {
+  margin-top: 16px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--ce-soft, #fafafb);
+  border: 1px solid var(--ce-line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+  font-size: 13px;
+}
+
+.ce-prereview-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ce-prereview-meta-key {
+  color: var(--ce-tertiary, #626a79);
+}
+
+.ce-prereview-norm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ce-prereview-norm-toggle {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--ce-muted-bg, #f1f2f5);
+  border: 1px solid var(--ce-line);
+  gap: 2px;
+}
+
+.ce-prereview-toggle-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ce-muted, #52525b);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 4px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ce-prereview-toggle-btn.is-active {
+  background: #ffffff;
+  color: var(--ce-ink, #09090b);
+  font-weight: 600;
+  box-shadow: var(--ce-shadow-pill);
+}
+
+/* 3. TicketDetailPage compact focus strip */
+.ce-detail-focus {
+  margin-bottom: 18px;
+}
+
+.ce-detail-focus-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  flex-wrap: wrap;
+}
+
+.ce-detail-focus-summary {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.ce-detail-focus-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.ce-detail-focus-kicker {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ce-tertiary, #626a79);
+}
+
+.ce-detail-focus-text {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ce-ink, #09090b);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ce-detail-focus-actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 4. KbRagPanel lightweight notice + quick policy chips */
+.ce-rag-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -10px 0 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ce-tertiary, #626a79);
+}
+
+.ce-policy-quick {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ce-line);
+}
+
+.ce-policy-quick-label {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ce-tertiary, #626a79);
+  margin-bottom: 10px;
+}
+
+.ce-policy-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ce-policy-chip {
+  border: 1px solid var(--ce-line-strong, rgba(9, 9, 11, 0.14));
+  background: var(--ce-soft, #fafafb);
+  color: var(--ce-ink-2, #27272a);
+  border-radius: 999px;
+  padding: 5px 13px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.ce-policy-chip:hover:not(:disabled) {
+  border-color: var(--ce-accent, #2563eb);
+  background: var(--ce-accent-soft, rgba(37, 99, 235, 0.08));
+  color: var(--ce-accent, #2563eb);
+}
+
+.ce-policy-chip:focus-visible {
+  outline: 2px solid var(--ce-focus, #2563eb);
+  outline-offset: 1px;
+}
+
+.ce-policy-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

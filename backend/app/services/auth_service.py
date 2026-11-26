@@ -91,6 +91,7 @@ class AuthService:
             username=payload.username,
             password_hash=hash_password(payload.password),
             display_name=payload.display_name or payload.username,
+            phone=payload.phone,
             role="citizen",
             department_id=None,
             is_active=True,

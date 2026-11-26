@@ -1,7 +1,7 @@
 # CivicEcho v2 五分钟演示
 
 > **演示基线**
-> - Alembic head 为 `0032`，预置近 14 天 18 条工单及 3 份真实 PDF / PNG 附件。
+> - Alembic head 为 `0033`，预置近 14 天 18 条工单及 3 份真实 PDF / PNG 附件。
 > - 演示派发部门：**综合受理**；部门账号：`department_local`
 > - 状态机以代码为准：部门提交结果 ≠ 办结；坐席 `review-resolve` → `resolved`；市民满意或管理员代办结 → `closed`
 > - 申诉提交后**不**立即重办；管理员批准后才回 `processing`

@@ -1008,21 +1008,26 @@ class KnowledgeBaseService:
         if not accessible_ids:
             return {"chunks": [], "accessible_doc_count": 0, "no_evidence": True}
 
+        # Strip prompt-injection boilerplate before embedding/keyword recall so
+        # mixed civic+injection queries (e.g. injection-9) keep full retrieval precision.
+        cleaned_query = strip_injection_directives(query)
+        effective_query = cleaned_query if cleaned_query and len(cleaned_query) >= 2 else query
+
         # Step 2: Vector recall via pgvector cosine distance.
-        # Use original query for embedding (preserves semantic intent); the
+        # Use cleaned query for embedding (preserves semantic intent); the
         # rewritten query is only used for keyword recall below.
         # When embedding falls back to pseudo vectors, skip vector_search and
         # rely on keyword recall; still record embedding_fallback in ai_usage_logs.
         vector_hits: list[tuple[float, int]] = []  # (score, chunk_id)
         embedding_client = get_embedding_client()
-        embed_result = embedding_client.embed(query)
+        embed_result = embedding_client.embed(effective_query)
         # P0-D: record embedding_query call with real usage / fallback status.
         AiUsageRecorder(self.db).record_embedding_call(
             make_context(CAP_EMBEDDING_QUERY, route=route,
                          principal=principal, request_id=request_id_context.get()),
             embed_result,
             text_count=1,
-            text_chars=len(query or ""),
+            text_chars=len(effective_query or ""),
             degraded=embed_result.fallback or not embed_result.success,
             degrade_reason=("embedding_fallback" if embed_result.fallback
                             else "embedding_failed" if not embed_result.success else None),
@@ -1033,7 +1038,7 @@ class KnowledgeBaseService:
         # Step 3: Keyword recall (Round 2 r2-6: use rewritten query so short
         # queries like "路灯坏了" match documents that mention "路灯" "故障"
         # "维修" etc.)
-        rewritten = _rewrite_query(query)
+        rewritten = _rewrite_query(effective_query)
         keyword_hits = self._keyword_search(rewritten, accessible_ids, top_k * 3)
 
         # Step 4: Result fusion (Reciprocal Rank Fusion).
@@ -1062,7 +1067,7 @@ class KnowledgeBaseService:
             ).all()
         }
         results = []
-        query_terms = set(_tokenize_zh(query))
+        query_terms = set(_tokenize_zh(effective_query))
         similarities = {chunk_id: similarity for similarity, chunk_id in vector_hits}
         for score, chunk_id in reranked:
             chunk = chunks_by_id.get(chunk_id)
@@ -1183,14 +1188,10 @@ class KnowledgeBaseService:
         if not rows:
             return []
 
-        stats_row = self.db.execute(
-            select(
-                func.count(KbChunkModel.id),
-                func.coalesce(func.avg(func.nullif(KbChunkModel.token_count, 0)), 0.0),
-            ).where(live_filter)
-        ).one()
-        chunk_count = max(int(stats_row[0] or 0), len(rows))
-        avg_token_count = float(stats_row[1] or 0.0)
+        total_live_chunks = int(
+            self.db.scalar(select(func.count(KbChunkModel.id)).where(live_filter)) or 0
+        )
+        chunk_count = max(total_live_chunks, len(rows))
 
         document_frequency: Counter[str] = Counter()
         matches: list[tuple[int, int, dict[str, int]]] = []
@@ -1205,7 +1206,9 @@ class KnowledgeBaseService:
         if not matches:
             return []
 
-        average_length = avg_token_count if avg_token_count > 0 else (candidate_total_length / max(1, len(rows)))
+        # Keep BM25 length normalization strictly in tokenized-term units (matching
+        # `len(terms)`), avoiding UTF-8 byte `token_count` unit mismatch.
+        average_length = max(1.0, candidate_total_length / max(1, len(rows)))
 
         def score_match(match: tuple[int, int, dict[str, int]]) -> tuple[float, int]:
             chunk_id, length, matched_terms = match
@@ -1553,6 +1556,10 @@ class KnowledgeBaseService:
         system_prompt, user_prompt = self._build_rag_prompt(query, context, principal)
         state = LlmStreamState()
         emitted_any = False
+        guard_aborted = False
+        holdback_chars = 32
+        pending_buf = ""
+        accumulated_parts: list[str] = []
         with stream_stage("rag.generate.stream") as span:
             span.set_attribute("prompt.version", RAG_PROMPT_VERSION)
             for piece in llm.stream_chat_text(
@@ -1563,8 +1570,17 @@ class KnowledgeBaseService:
                 capability=capability,
                 state=state,
             ):
-                emitted_any = True
-                yield ("delta", {"text": piece})
+                accumulated_parts.append(piece)
+                pending_buf += piece
+                if contains_prompt_leakage_or_mutation("".join(accumulated_parts)):
+                    guard_aborted = True
+                    pending_buf = ""
+                    break
+                if len(pending_buf) > holdback_chars:
+                    safe_prefix = pending_buf[:-holdback_chars]
+                    pending_buf = pending_buf[-holdback_chars:]
+                    emitted_any = True
+                    yield ("delta", {"text": safe_prefix})
 
         llm_result = state.result
         if llm_result is not None:
@@ -1576,6 +1592,34 @@ class KnowledgeBaseService:
                 degraded=not llm_result.success,
                 degrade_reason=(llm_result.error_code or "llm_call_failed") if not llm_result.success else None,
             )
+
+        if guard_aborted:
+            reason = "prompt_guard_triggered"
+            conservative = build_conservative_rag_answer(citations, reason=reason)
+            AiUsageRecorder(self.db).record_rules_call(
+                make_context(capability, route=route,
+                             principal=principal, session_id=session_id, request_id=rid),
+                model_name="rules-citation-guard",
+                degrade_reason=reason,
+            )
+            if not emitted_any:
+                for piece in iter_text_chunks(conservative):
+                    yield ("delta", {"text": piece})
+            yield ("done", {
+                "answer": conservative,
+                "citations": citations,
+                "no_evidence": False,
+                "retrieval_count": len(chunks),
+                "latency_ms": int((time.perf_counter() - started) * 1000),
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "provider": "rules",
+                "model": "rules-citation-guard",
+                "degraded": True,
+                "degrade_reason": reason,
+                "usage_unavailable": True,
+                "advisory_only": True,
+            })
+            return
 
         if llm_result is None or not llm_result.success or not (llm_result.content or "").strip():
             reason = (
@@ -1621,6 +1665,11 @@ class KnowledgeBaseService:
             session_id=session_id,
             request_id=rid,
         )
+        if degraded and not emitted_any:
+            for piece in iter_text_chunks(answer):
+                yield ("delta", {"text": piece})
+        elif not degraded and pending_buf:
+            yield ("delta", {"text": pending_buf})
         yield ("done", {
             "answer": answer,
             "citations": citations,

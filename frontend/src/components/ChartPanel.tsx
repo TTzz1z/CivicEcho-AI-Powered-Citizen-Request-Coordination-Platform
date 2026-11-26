@@ -2,8 +2,27 @@ import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Empty, Spin } from 'antd'
 import type { EChartsCoreOption } from 'echarts/core'
 
-export function ChartPanel({ option, label, empty = false }: { option: EChartsCoreOption; label: string; empty?: boolean }) {
+export interface ChartClickParams {
+  name?: string
+  value?: unknown
+  seriesName?: string
+  dataIndex?: number
+}
+
+export function ChartPanel({
+  option,
+  label,
+  empty = false,
+  onItemClick,
+}: {
+  option: EChartsCoreOption
+  label: string
+  empty?: boolean
+  onItemClick?: (params: ChartClickParams) => void
+}) {
   const ref = useRef<HTMLDivElement>(null)
+  const clickHandlerRef = useRef(onItemClick)
+  clickHandlerRef.current = onItemClick
   const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'load-error'>('loading')
   const [attempt, setAttempt] = useState(0)
 
@@ -19,6 +38,16 @@ export function ChartPanel({ option, label, empty = false }: { option: EChartsCo
       const instance = echarts.init(element)
       chart = instance
       instance.setOption(option)
+      instance.on('click', (params: unknown) => {
+        if (!clickHandlerRef.current || !params || typeof params !== 'object') return
+        const p = params as ChartClickParams
+        clickHandlerRef.current({
+          name: typeof p.name === 'string' ? p.name : undefined,
+          value: p.value,
+          seriesName: typeof p.seriesName === 'string' ? p.seriesName : undefined,
+          dataIndex: typeof p.dataIndex === 'number' ? p.dataIndex : undefined,
+        })
+      })
       setStatus('ready')
     }, () => {
       if (!disposed) setStatus('load-error')
@@ -47,6 +76,12 @@ export function ChartPanel({ option, label, empty = false }: { option: EChartsCo
         ? <Button size="small" onClick={() => window.location.reload()}>重新加载页面</Button>
         : <Button size="small" onClick={() => setAttempt(value => value + 1)}>重试</Button>
     } />}
-    <div ref={ref} className="chart" role="img" aria-label={label} hidden={failed} />
+    <div
+      ref={ref}
+      className={onItemClick ? 'chart is-interactive' : 'chart'}
+      role="img"
+      aria-label={label}
+      hidden={failed}
+    />
   </div>
 }

@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import {
-  Alert, Button, Card, Col, Descriptions, Empty, Form, Input,
+  App, Button, Card, Col, Descriptions, Empty, Form, Input,
   Modal, Progress, Row, Select, Space, Statistic, Table, Tabs,
-  Tag, Typography, message,
+  Tag, Typography,
 } from 'antd'
 import {
   AlertOutlined, AuditOutlined, BulbOutlined, ExperimentOutlined, PlayCircleOutlined,
@@ -31,7 +31,6 @@ export function AdminKbPage() {
   return (
     <>
       <PageHeader
-        eyebrow="ADMIN AI KB"
         title="知识库治理审核"
         description="管理员可审核发布文档、运行 RAG 测试台、管理评测集、处理无答案问题与查询反馈。"
       />
@@ -52,6 +51,7 @@ export function AdminKbPage() {
 // ========== Review Tab ==========
 
 function ReviewTab() {
+  const { message } = App.useApp()
   const qc = useQueryClient()
   const list = useQuery({
     queryKey: ['kb', 'documents', 'reviewing'],
@@ -70,14 +70,10 @@ function ReviewTab() {
 
   return (
     <Card className="surface">
-      <Alert
-        type="info"
-        showIcon
-        icon={<AuditOutlined />}
-        message="待审核文档"
-        description="管理员需逐项核对文档标题、文号、公开范围与正文内容后决定是否发布。已驳回文档将退回为草稿状态。"
-        style={{ marginBottom: 16 }}
-      />
+      <div className="kb-tab-hint" role="note">
+        <AuditOutlined aria-hidden />
+        <span><strong>待审核文档</strong>逐项核对标题、文号、公开范围与正文内容后决定发布或驳回，已驳回文档将退回草稿。</span>
+      </div>
       {list.isError ? (
         <ErrorState error={list.error} retry={() => list.refetch()} />
       ) : (
@@ -96,7 +92,10 @@ function ReviewTab() {
               { title: '类型', dataIndex: 'kb_type', width: 100,
                 render: (t: string) => <Tag>{kbTypeLabel(t)}</Tag> },
               { title: '公开范围', dataIndex: 'visibility', width: 100,
-                render: (v: string) => <Tag>{v}</Tag> },
+                render: (v: string) => {
+                  const meta = visibilityMeta(v)
+                  return <Tag color={meta.color}>{meta.label}</Tag>
+                } },
               { title: '版本', dataIndex: 'version', width: 60 },
               { title: '部门', dataIndex: 'department_name', width: 120, ellipsis: true },
               { title: '提交时间', dataIndex: 'updated_at', width: 110,
@@ -143,6 +142,7 @@ function ReviewAction({ docId, onReview, loading }: { docId: number; onReview: (
 // ========== RAG Testbed Tab ==========
 
 function TestbedTab() {
+  const { message } = App.useApp()
   const [mode, setMode] = useState<'answer' | 'retrieve'>('answer')
   const [query, setQuery] = useState('')
   const [filters, setFilters] = useState<{ region?: string; domain?: string; audience?: string }>({})
@@ -166,14 +166,10 @@ function TestbedTab() {
   return (
     <>
       <Card className="surface" style={{ marginBottom: 16 }}>
-        <Alert
-          type="info"
-          showIcon
-          icon={<ExperimentOutlined />}
-          message="RAG 测试台"
-          description="管理员可在发布前对任意查询进行端到端 RAG 测试，验证检索命中率与回答质量。可切换“回答模式”（含 LLM 生成）与“仅检索模式”（仅返回切片）。"
-          style={{ marginBottom: 16 }}
-        />
+        <div className="kb-tab-hint" role="note">
+          <ExperimentOutlined aria-hidden />
+          <span><strong>RAG 测试台</strong>发布前验证检索命中率与回答质量，支持切换「回答模式」与「仅检索模式」。</span>
+        </div>
         <Space direction="vertical" style={{ width: '100%' }}>
           <Space wrap>
             <Select value={mode} onChange={setMode} style={{ width: 140 }}
@@ -278,6 +274,7 @@ function TestbedTab() {
 // ========== Evaluation Tab ==========
 
 function EvalTab() {
+  const { message } = App.useApp()
   const qc = useQueryClient()
   const [scenario, setScenario] = useState<string | undefined>()
   const [role, setRole] = useState('citizen')
@@ -302,14 +299,10 @@ function EvalTab() {
   return (
     <>
       <Card className="surface" style={{ marginBottom: 16 }}>
-        <Alert
-          type="info"
-          showIcon
-          icon={<ExperimentOutlined />}
-          message="RAG 评测中心"
-          description="使用预置用例检查检索、引用、事实覆盖和权限。无适用用例的指标显示为未评测。"
-          style={{ marginBottom: 16 }}
-        />
+        <div className="kb-tab-hint" role="note">
+          <ExperimentOutlined aria-hidden />
+          <span><strong>RAG 评测中心</strong>使用预置用例校验检索、引用、事实覆盖与权限隔离，无适用用例指标显示为未评测。</span>
+        </div>
         <Space wrap>
           <Input placeholder="按场景过滤（可选）" allowClear style={{ width: 200 }}
             value={scenario} onChange={e => setScenario(e.target.value || undefined)} />
@@ -393,7 +386,7 @@ function EvalTab() {
                 { title: 'ID', dataIndex: 'id', width: 70 },
                 { title: '标题', dataIndex: 'title', ellipsis: true },
                 { title: '场景', dataIndex: 'scenario', width: 120 },
-                { title: '角色', dataIndex: 'expected_role', width: 100 },
+                { title: '角色', dataIndex: 'expected_role', width: 100, render: roleLabel },
                 { title: '查询', dataIndex: 'query', ellipsis: true },
                 { title: '期望命中', dataIndex: 'expected_doc_ids', width: 120, ellipsis: true },
                 { title: '期望无答案', dataIndex: 'expected_no_answer', width: 90,
@@ -412,6 +405,7 @@ function EvalTab() {
 }
 
 function CreateEvalCaseModal({ onClose }: { onClose: () => void }) {
+  const { message } = App.useApp()
   const [form] = Form.useForm<KbEvalCasePayload>()
   const qc = useQueryClient()
   const create = useMutation({
@@ -469,6 +463,7 @@ function CreateEvalCaseModal({ onClose }: { onClose: () => void }) {
 // ========== No-Answer Tab ==========
 
 function NoAnswerTab() {
+  const { message } = App.useApp()
   const [page, setPage] = useState(1)
   const [status, setStatus] = useState<KbNoAnswerStatus | undefined>()
   const qc = useQueryClient()
@@ -489,14 +484,10 @@ function NoAnswerTab() {
 
   return (
     <Card className="surface">
-      <Alert
-        type="info"
-        showIcon
-        icon={<AlertOutlined />}
-        message="无答案问题清单"
-        description="市民/坐席/部门人员发起的 RAG 查询未检索到依据时，会记录在此。管理员需补充对应政策并标记处理结果。"
-        style={{ marginBottom: 16 }}
-      />
+      <div className="kb-tab-hint" role="note">
+        <AlertOutlined aria-hidden />
+        <span><strong>无答案问题清单</strong>记录未检索到政策依据的查询，管理员可补充对应政策并标记处理结果。</span>
+      </div>
       <Space wrap style={{ marginBottom: 16 }}>
         <Select
           allowClear
@@ -531,7 +522,7 @@ function NoAnswerTab() {
               { title: '提问时间', dataIndex: 'created_at', width: 150,
                 render: (v: string) => v?.replace('T', ' ').slice(0, 19) },
               { title: '问题', dataIndex: 'query_text', ellipsis: true },
-              { title: '角色', dataIndex: 'role', width: 100 },
+              { title: '角色', dataIndex: 'role', width: 100, render: roleLabel },
               { title: '来源路由', dataIndex: 'route', width: 120 },
               { title: '状态', dataIndex: 'status', width: 100,
                 render: (s: KbNoAnswerStatus) => {
@@ -593,14 +584,10 @@ function FeedbackTab() {
 
   return (
     <Card className="surface">
-      <Alert
-        type="info"
-        showIcon
-        icon={<AuditOutlined />}
-        message="RAG 反馈审计"
-        description="管理员可查看所有角色对 RAG 回答的反馈，结合反馈类型优化知识库内容。"
-        style={{ marginBottom: 16 }}
-      />
+      <div className="kb-tab-hint" role="note">
+        <AuditOutlined aria-hidden />
+        <span><strong>RAG 反馈审计</strong>查看各角色对政策回答的反馈，结合反馈类型持续优化知识库内容。</span>
+      </div>
       <Space wrap style={{ marginBottom: 16 }}>
         <Select
           allowClear
@@ -661,6 +648,25 @@ function kbTypeLabel(t: string) {
     internal: '内部制度', procedure: '办理流程', case: '历史案例',
   }
   return map[t] || t
+}
+
+function visibilityMeta(v: string) {
+  const map: Record<string, { label: string; color: string }> = {
+    PUBLIC: { label: '公开可见', color: 'green' },
+    DEPARTMENT: { label: '仅本部门', color: 'blue' },
+    INTERNAL: { label: '内部留存', color: 'red' },
+  }
+  return map[v] || { label: v, color: 'default' }
+}
+
+function roleLabel(role?: string | null) {
+  const map: Record<string, string> = {
+    citizen: '市民',
+    agent: '坐席',
+    department_staff: '部门人员',
+    admin: '管理员',
+  }
+  return (role && map[role]) || role || '—'
 }
 
 function pct(value: number | null | undefined) {

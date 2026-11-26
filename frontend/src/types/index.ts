@@ -7,7 +7,7 @@ export type WorkOrderStatus = 'pending'|'processing'|'returned'|'transferred'|'s
 
 export interface ApiSuccess<T> { success: true; data: T }
 export interface ApiErrorBody { code: string; message: string; details?: Array<{ loc?: (string | number)[]; msg?: string }> | Record<string, unknown> | null }
-export interface User { id: number; username: string; display_name: string; role: Role; department_id?: number | null; is_active: boolean }
+export interface User { id: number; username: string; display_name: string; phone?: string | null; role: Role; department_id?: number | null; is_active: boolean }
 export interface AuthTokenResponse {
   access_token: string
   token_type: string

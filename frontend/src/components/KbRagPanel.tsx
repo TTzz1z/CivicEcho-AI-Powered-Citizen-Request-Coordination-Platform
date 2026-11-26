@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, App, Button, Card, Divider, Form, Input, Select, Space, Tag, Typography } from 'antd'
-import { BulbOutlined, CopyOutlined, DislikeOutlined, LikeOutlined, QuestionCircleOutlined, ReloadOutlined, StopOutlined, WarningOutlined } from '@ant-design/icons'
+import { Alert, App, Button, Card, Divider, Form, Input, Select, Space, Spin, Tag, Typography } from 'antd'
+import { BulbOutlined, CopyOutlined, DislikeOutlined, InfoCircleOutlined, LikeOutlined, QuestionCircleOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons'
 import { useMutation } from '@tanstack/react-query'
 import { useAuth } from '../auth/AuthContext'
 import { ApiError } from '../api/client'
@@ -8,9 +8,20 @@ import { streamRagQuery, submitKbFeedback } from '../api/kb'
 import type { KbFeedbackPayload, KbRagAnswer, KbRagQuery, Role } from '../types'
 import { PageHeader } from './PageHeader'
 import { filterDisplayCitations, PolicyCitations } from './PolicyCitations'
+import { SafeMarkdown } from './SafeMarkdown'
 import { WorkspaceError, WorkspaceLoading } from './WorkspaceState'
+import '../styles/citizen-polish.css'
 
 const { TextArea } = Input
+
+export const QUICK_POLICY_QUESTIONS = [
+  '就业困难人员社保补贴如何申请',
+  '市政路灯损坏报修多久修复',
+  '物业费收费标准与投诉渠道',
+  '住房公积金提取条件和所需材料',
+  '居民身份证异地补办怎么办理',
+  '最低生活保障（低保）申请条件',
+] as const
 
 const roleLabels: Record<Role, string> = {
   citizen: '市民', agent: '坐席', department_staff: '部门人员', admin: '管理员',
@@ -190,22 +201,20 @@ export function KbRagPanel({ title, eyebrow, description, enableFilters = false 
 
   const isBusy = phase !== 'idle'
 
+  const runQuickQuestion = (question: string) => {
+    if (isBusy) return
+    form.setFieldValue('query', question)
+    void runStreamQuery({ ...form.getFieldsValue(), query: question })
+  }
+
   return (
     <>
       <PageHeader
-        eyebrow={eyebrow || 'POLICY RAG'}
+        eyebrow={eyebrow}
         title={title || '政策咨询'}
         description={description || '基于政务知识库的智能问答，回答均附引用来源，未检索到依据时不会编造政策。'}
       />
       <Card className="surface" style={{ marginBottom: 20 }}>
-        <Alert
-          showIcon
-          icon={<WarningOutlined aria-hidden />}
-          type="info"
-          title="使用须知"
-          description="本系统只依据已发布的公开政策、办事指南、常见问题等回答。如未检索到依据，建议拨打 12345 热线或前往窗口咨询。"
-          style={{ marginBottom: 16 }}
-        />
         <Form form={form} layout="vertical" onFinish={values => void runStreamQuery(values)}>
           <Form.Item
             name="query"
@@ -220,8 +229,12 @@ export function KbRagPanel({ title, eyebrow, description, enableFilters = false 
               aria-label="政策咨询问题"
             />
           </Form.Item>
+          <div className="ce-rag-hint" data-testid="kb-rag-hint">
+            <InfoCircleOutlined aria-hidden />
+            <span>仅依据已发布公开政策与办事指南作答并附出处；如未检索到依据，建议拨打 12345 热线或前往窗口咨询。</span>
+          </div>
           {enableFilters && (
-            <Space size="middle" wrap style={{ marginBottom: 8 }}>
+            <Space size="middle" wrap style={{ marginBottom: 12 }}>
               <Form.Item name="region" label="地区" style={{ marginBottom: 0 }}>
                 <Select allowClear placeholder="不限" style={{ width: 140 }} options={regionOptions} />
               </Form.Item>
@@ -251,10 +264,35 @@ export function KbRagPanel({ title, eyebrow, description, enableFilters = false 
             </Space>
           </Form.Item>
         </Form>
+
+        <div className="ce-policy-quick" aria-label="高频政策快捷提问">
+          <div className="ce-policy-quick-label">高频政策快捷提问</div>
+          <div className="ce-policy-chips">
+            {QUICK_POLICY_QUESTIONS.map(question => (
+              <button
+                key={question}
+                type="button"
+                className="ce-policy-chip"
+                disabled={isBusy}
+                onClick={() => runQuickQuestion(question)}
+              >
+                {question}
+              </button>
+            ))}
+          </div>
+        </div>
       </Card>
 
       {phase === 'retrieving' && (
         <Card className="surface" aria-busy="true">
+          <div className="ce-stage-progress" role="status" aria-live="polite" style={{ marginBottom: 12 }}>
+            <Spin size="small" />
+            <ol className="ce-stage-steps">
+              <li className="ce-stage-step is-done"><span>识别意图</span><span className="ce-stage-arrow" aria-hidden="true">→</span></li>
+              <li className="ce-stage-step is-active"><span>检索政策条款</span><span className="ce-stage-arrow" aria-hidden="true">→</span></li>
+              <li className="ce-stage-step is-pending"><span>生成答复</span></li>
+            </ol>
+          </div>
           <WorkspaceLoading label="正在检索政策资料并生成回答" />
         </Card>
       )}
@@ -283,6 +321,7 @@ export function KbRagPanel({ title, eyebrow, description, enableFilters = false 
           feedbackSent={rated === result}
           onFeedback={(type) => feedback.mutate({ answer: result, type })}
           feedbackLoading={feedback.isPending}
+          onRetry={() => form.submit()}
         />
       )}
     </>
@@ -300,7 +339,7 @@ function roleToRoute(role?: Role) {
 }
 
 function KbRagResultCard({
-  result, question, role, streaming = false, stopped = false, showFeedback = true, feedbackSent, onFeedback, feedbackLoading,
+  result, question, role, streaming = false, stopped = false, showFeedback = true, feedbackSent, onFeedback, feedbackLoading, onRetry,
 }: {
   result: KbRagAnswer
   question: string
@@ -311,8 +350,19 @@ function KbRagResultCard({
   feedbackSent: boolean
   onFeedback: (t: FeedbackType) => void
   feedbackLoading: boolean
+  onRetry?: () => void
 }) {
+  const { message } = App.useApp()
   const sources = filterDisplayCitations(result.citations, result.no_evidence)
+  const copyAnswer = async () => {
+    if (!result.answer) return
+    try {
+      await navigator.clipboard.writeText(result.answer)
+      message.success('已复制政策回答')
+    } catch {
+      message.warning('当前浏览器不支持自动复制，请手动选择文本')
+    }
+  }
   return (
     <Card
       className="surface"
@@ -333,6 +383,12 @@ function KbRagResultCard({
           {!streaming && !stopped && <Typography.Text type="secondary" style={{ fontSize: 12 }}>耗时 {result.latency_ms} ms</Typography.Text>}
         </Space>
       }
+      extra={!streaming && result.answer ? (
+        <Space size={4}>
+          <Button size="small" type="text" icon={<CopyOutlined aria-hidden />} onClick={() => void copyAnswer()}>复制回答</Button>
+          {onRetry && <Button size="small" type="text" icon={<ReloadOutlined aria-hidden />} onClick={onRetry}>重新提问</Button>}
+        </Space>
+      ) : undefined}
     >
       <Typography.Paragraph type="secondary" className="policy-result-text">问题：{question}</Typography.Paragraph>
       {result.no_evidence ? (
@@ -341,17 +397,15 @@ function KbRagResultCard({
           showIcon
           icon={<QuestionCircleOutlined aria-hidden />}
           title="未检索到有效依据"
-          description={result.answer || (streaming ? '正在生成引导说明…' : '')}
+          description={result.answer ? <SafeMarkdown content={result.answer} trailing={streaming ? <span className="ce-streaming-cursor" aria-hidden="true" /> : undefined} /> : (streaming ? '正在生成引导说明…' : '')}
         />
       ) : (
         <>
-          <Typography.Paragraph
-            copyable={!streaming && result.answer ? { icon: [<CopyOutlined key="c" />, '复制回答'] } : false}
+          <SafeMarkdown
+            content={result.answer}
             className="policy-result-text"
-          >
-            {result.answer}
-            {streaming && <span className="ce-streaming-cursor" aria-hidden="true" />}
-          </Typography.Paragraph>
+            trailing={streaming ? <span className="ce-streaming-cursor" aria-hidden="true" /> : undefined}
+          />
 
           <PolicyCitations citations={sources} canReadDocument={Boolean(role)} />
         </>

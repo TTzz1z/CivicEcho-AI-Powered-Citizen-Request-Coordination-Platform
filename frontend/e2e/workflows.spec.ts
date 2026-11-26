@@ -18,11 +18,8 @@ test.describe('真实服务工作流',()=>{
     await expect(page.locator('.draft-panel')).toBeVisible({timeout:30_000})
     const submitBtn=page.getByRole('button',{name:'确认提交工单'})
     if(!(await submitBtn.isEnabled())){
-      const pendingRow=page.locator('.draft-panel .ant-descriptions-item').filter({hasText:'待补充'}).first()
-      await pendingRow.getByRole('button').first().click()
-      const fieldInput=page.locator('.draft-panel input, .draft-panel textarea').first()
-      await fieldInput.fill('幸福路社区3号楼旁')
-      await fieldInput.blur()
+      const locInput=page.locator('.draft-panel').getByLabel('发生地点',{exact:true})
+      if(!(await locInput.inputValue()).trim()){await locInput.fill('幸福路社区3号楼旁')}
       await expect(submitBtn).toBeEnabled({timeout:5_000})
     }
     await submitBtn.click()
@@ -134,9 +131,9 @@ test('阶段五通知、申诉重办和电话回访完整闭环',async({page,req
   ticket=(await (await request.post(`/api/v1/tickets/${ticket.ticket_id}/review-resolve`,{headers:{Authorization:`Bearer ${agentToken}`},data:{version:ticket.version,remark:'阶段五坐席审核办结',resolution_summary:'首次处理完成',resolution_measures:'完成日间现场核查',resolution_outcome:'resolved',public_reply:'已完成首次处理，请确认'}})).json()).data
 
   await login(page,'citizen_local');await page.getByRole('menuitem',{name:'通知中心'}).click();await expect(page.getByRole('heading',{name:'通知中心'})).toBeVisible();await expect(page.getByText('等待市民确认').first()).toBeVisible()
-  await page.getByRole('menuitem',{name:'回访与申诉'}).click();await page.getByRole('button',{name:'提交申诉'}).click();await page.getByLabel('工单编号').fill(ticket.ticket_id);await page.getByLabel('申诉理由').fill('首次处理没有覆盖夜间噪声反复出现的问题');await page.getByLabel('期望处理方式').fill('请安排夜间复查并反馈结果');await page.getByRole('button',{name:'确认提交'}).click();await expect(page.getByText(`${ticket.ticket_id}-SS-1`)).toBeVisible()
+  await page.getByRole('menuitem',{name:'回访与申诉'}).click();await page.getByRole('button',{name:'提交申诉'}).click();await page.getByLabel('工单编号').fill(ticket.ticket_id);await page.getByLabel('申诉理由').fill('首次处理没有覆盖夜间噪声反复出现的问题');await page.getByLabel('期望处理方式').fill('请安排夜间复查并反馈结果');await page.getByRole('button',{name:'确认提交'}).click();await expect(page.getByText(`${ticket.ticket_id}-SS-1`).first()).toBeVisible()
 
-  await login(page,'admin_local');await page.getByRole('menuitem',{name:'回访与申诉'}).click();const appealRow=page.locator('.ant-list-item').filter({hasText:ticket.ticket_id});await appealRow.getByRole('button',{name:'审核申诉'}).click();await page.getByLabel('审核意见').fill('申诉事实清楚，同意重新办理');await page.getByLabel('重新办理要求').fill('安排夜间复查并公开复查证据');await page.getByRole('button',{name:'提交审核'}).click();await expect(appealRow.getByText('重新办理中')).toBeVisible({timeout:15_000})
+  await login(page,'admin_local');await page.getByRole('menuitem',{name:'回访与申诉'}).click();const appealRow=page.locator('.appeal-row').filter({hasText:ticket.ticket_id});await appealRow.click();await page.locator('.appeal-detail').getByRole('button',{name:'审核申诉'}).click();await page.getByLabel('审核意见').fill('申诉事实清楚，同意重新办理');await page.getByLabel('重新办理要求').fill('安排夜间复查并公开复查证据');await page.getByRole('button',{name:'提交审核'}).click();await expect(appealRow.getByText('重新办理中')).toBeVisible({timeout:15_000})
 
   await expect.poll(async()=>{
     const detailResponse=await request.get(`/api/v1/tickets/${ticket.ticket_id}`,{headers:{Authorization:`Bearer ${staffToken}`}})
@@ -162,7 +159,7 @@ test('阶段五通知、申诉重办和电话回访完整闭环',async({page,req
   await page.getByLabel('回访记录').fill('市民确认重新办理结果满意，同意办结');await page.getByRole('button',{name:'保存记录'}).click()
   await expect(round2Card.getByText('已完成').first()).toBeVisible({timeout:15_000})
 
-  await login(page,'citizen_local');await page.getByRole('menuitem',{name:'通知中心'}).click();await expect(page.getByText('工单已办结').first()).toBeVisible();await page.getByRole('menuitem',{name:'回访与申诉'}).click();const citizenAppeal=page.locator('.ant-list-item').filter({hasText:ticket.ticket_id});await expect(citizenAppeal.getByText(/夜间复查和整改已经完成/)).toBeVisible()
+  await login(page,'citizen_local');await page.getByRole('menuitem',{name:'通知中心'}).click();await expect(page.getByText('工单已办结').first()).toBeVisible();await page.getByRole('menuitem',{name:'回访与申诉'}).click();const citizenAppeal=page.locator('.appeal-row').filter({hasText:ticket.ticket_id});await citizenAppeal.click();await expect(page.locator('.appeal-detail').getByText(/夜间复查和整改已经完成/)).toBeVisible()
 })
 
 test.describe.serial('真实工单全状态闭环',()=>{
@@ -181,11 +178,8 @@ test.describe.serial('真实工单全状态闭环',()=>{
     await expect(page.locator('.draft-panel')).toBeVisible({timeout:30_000})
     const submitBtn=page.getByRole('button',{name:'确认提交工单'})
     if(!(await submitBtn.isEnabled())){
-      const pendingRow=page.locator('.draft-panel .ant-descriptions-item').filter({hasText:'待补充'}).first()
-      await pendingRow.getByRole('button').first().click()
-      const fieldInput=page.locator('.draft-panel input, .draft-panel textarea').first()
-      await fieldInput.fill('幸福路社区')
-      await fieldInput.blur()
+      const locInput=page.locator('.draft-panel').getByLabel('发生地点',{exact:true})
+      if(!(await locInput.inputValue()).trim()){await locInput.fill('幸福路社区')}
       await expect(submitBtn).toBeEnabled({timeout:5_000})
     }
     await submitBtn.click()

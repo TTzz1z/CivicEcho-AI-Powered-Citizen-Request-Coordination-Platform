@@ -134,4 +134,23 @@ describe('LoginPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('当前系统已关闭市民自助注册')
     expect(screen.getByRole('button', { name: '注册并登录' })).toBeDisabled()
   })
+
+  it('supports keyboard ArrowRight / ArrowLeft switching across login and register tabs with tabpanel semantics', async () => {
+    const user = userEvent.setup()
+    renderApp(<MemoryRouter><LoginPage /></MemoryRouter>)
+
+    const loginTab = screen.getByRole('tab', { name: '账号登录' })
+    const registerTab = screen.getByRole('tab', { name: '市民注册' })
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'auth-panel-login')
+
+    loginTab.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(registerTab).toHaveAttribute('aria-selected', 'true')
+    expect(registerTab).toHaveFocus()
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'auth-panel-register')
+
+    await user.keyboard('{ArrowLeft}')
+    expect(loginTab).toHaveAttribute('aria-selected', 'true')
+    expect(loginTab).toHaveFocus()
+  })
 })

@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 
 from app.database import SessionLocal
 from app.main import app
-from app.models import AiUsageLogModel, DepartmentModel, TicketModel, UserModel
+from app.models import AiUsageLogModel, DepartmentModel, UserModel
 from app.security import create_access_token, hash_password
 
 client = TestClient(app)

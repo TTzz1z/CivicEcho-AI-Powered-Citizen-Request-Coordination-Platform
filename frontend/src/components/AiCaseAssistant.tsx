@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Alert, Badge, Button, Card, Collapse, Empty, Input, Modal, Space, Spin, Tag, Timeline, Tooltip, Typography, message } from 'antd'
+import { Alert, App, Badge, Button, Card, Collapse, Empty, Input, Modal, Space, Spin, Tag, Timeline, Tooltip, Typography } from 'antd'
 import {
-  BulbOutlined, CheckOutlined, CloseOutlined, CopyOutlined, EditOutlined, ReloadOutlined, RobotOutlined,
+  BulbOutlined, CheckOutlined, CloseOutlined, CopyOutlined, EditOutlined, ReloadOutlined, RobotOutlined, SafetyCertificateOutlined,
 } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
@@ -15,9 +15,11 @@ import type { KbAdviceReviewDecision, KbAdviceReviewRecord } from '../api/kb'
 import type { KbTicketAdvice, TicketDetail } from '../types'
 import { AiSourceStatus } from './AiSourceStatus'
 import { PolicyCitations } from './PolicyCitations'
+import '../styles/ai-workbench-polish.css'
 
 interface Props {
   ticket: TicketDetail
+  embedded?: boolean
 }
 
 const DECISION_LABEL: Record<KbAdviceReviewDecision, string> = {
@@ -52,7 +54,8 @@ function formatDateTime(iso: string | null | undefined): string {
  * 三态人工确认（r3-3）：采纳 / 修改后采纳 / 驳回，记录审计轨迹，
  * 不修改工单状态与 version。
  */
-export function AiCaseAssistant({ ticket }: Props) {
+export function AiCaseAssistant({ ticket, embedded = false }: Props) {
+  const { message } = App.useApp()
   const [advice, setAdvice] = useState<KbTicketAdvice | null>(null)
   const [hasReviewed, setHasReviewed] = useState(false)
   const [reviewModalOpen, setReviewModalOpen] = useState(false)
@@ -66,12 +69,12 @@ export function AiCaseAssistant({ ticket }: Props) {
       setAdvice(data)
       setHasReviewed(false)
       if (data.no_evidence) {
-        message.warning('未检索到适用政策依据，已给出建议性回复')
+        void message.warning('未检索到适用政策依据，已给出建议性回复')
       } else {
-        message.success('AI 建议已生成，仅供人工参考')
+        void message.success('AI 建议已生成，仅供人工参考')
       }
     },
-    onError: e => message.error(e instanceof ApiError ? e.message : 'AI 分析失败'),
+    onError: e => { void message.error(e instanceof ApiError ? e.message : 'AI 分析失败') },
   })
 
   const reviewsQuery = useQuery({
@@ -92,7 +95,7 @@ export function AiCaseAssistant({ ticket }: Props) {
       })
     },
     onSuccess: () => {
-      message.success('审核已记录，工单状态未变更')
+      void message.success('审核已记录，工单状态未变更')
       setHasReviewed(true)
       setReviewModalOpen(false)
       setEditSummary('')
@@ -101,7 +104,7 @@ export function AiCaseAssistant({ ticket }: Props) {
         queryKey: ['kb', 'tickets', ticket.ticket_id, 'advice-reviews'],
       })
     },
-    onError: e => message.error(e instanceof ApiError ? e.message : (e instanceof Error ? e.message : '审核提交失败')),
+    onError: e => { void message.error(e instanceof ApiError ? e.message : (e instanceof Error ? e.message : '审核提交失败')) },
   })
 
   const regenerate = () => {
@@ -123,15 +126,15 @@ export function AiCaseAssistant({ ticket }: Props) {
   const submitReview = () => {
     if (!pendingDecision) return
     if (!advice?.advice_id) {
-      message.error('缺少 advice_id，请重新生成建议后再审核')
+      void message.error('缺少 advice_id，请重新生成建议后再审核')
       return
     }
     if (pendingDecision === 'adopted_with_edits' && !editSummary.trim()) {
-      message.warning('请填写修改内容摘要')
+      void message.warning('请填写修改内容摘要')
       return
     }
     if (editSummary.length > 1000) {
-      message.warning('修改内容摘要不超过 1000 字符')
+      void message.warning('修改内容摘要不超过 1000 字符')
       return
     }
     reviewMutation.mutate(pendingDecision)
@@ -143,11 +146,12 @@ export function AiCaseAssistant({ ticket }: Props) {
 
   return (
     <Card
-      className="surface ce-ai-shimmer"
-      title={<Space><RobotOutlined />AI 办件助手</Space>}
+      className={embedded ? 'surface ce-ai-shimmer ai-case-assistant-embedded' : 'surface ce-ai-shimmer'}
+      size={embedded ? 'small' : 'default'}
+      title={<Space><RobotOutlined />{embedded ? '政策库 RAG 办件助手与文书草稿' : 'AI 办件助手'}</Space>}
       extra={
-        <Space>
-          <Tag color="orange">仅辅助参考</Tag>
+        <Space wrap size={6}>
+          <Tag color="default">仅辅助参考</Tag>
           {advice && <AiSourceStatus provider={advice.provider} model={advice.model}
             degraded={advice.degraded} reason={advice.degrade_reason} noEvidence={advice.no_evidence} latencyMs={advice.latency_ms} />}
           {latestReview && (
@@ -165,24 +169,29 @@ export function AiCaseAssistant({ ticket }: Props) {
           )}
         </Space>
       }
-      style={{ marginTop: 20 }}
+      style={embedded ? undefined : { marginTop: 20 }}
     >
-      <Alert
-        type="warning"
-        showIcon
-        message="AI 只提供建议。采纳记录不会自动派发、填写办理结果或办结；真实业务操作必须在工单详情完成。"
-        style={{ marginBottom: 16 }}
-      />
+      {!embedded && (
+        <div className="ai-boundary-strip" role="note">
+          <SafetyCertificateOutlined aria-hidden />
+          <span>AI 只提供建议。采纳记录不会自动派发、填写办理结果或办结；真实业务操作必须在工单详情完成。</span>
+        </div>
+      )}
 
       {!advice && (
-        <Button
-          type="primary"
-          icon={<BulbOutlined />}
-          loading={analyze.isPending}
-          onClick={() => analyze.mutate()}
-        >
-          生成办理建议
-        </Button>
+        <Space wrap align="center" style={{ width: '100%', justifyContent: 'space-between' }}>
+          <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+            基于本部门与公开政策库检索适用依据、核查清单、相似案例与回复草稿。
+          </Typography.Text>
+          <Button
+            type="primary"
+            icon={<BulbOutlined />}
+            loading={analyze.isPending}
+            onClick={() => analyze.mutate()}
+          >
+            生成办理建议
+          </Button>
+        </Space>
       )}
 
       {analyze.isPending && (
@@ -200,7 +209,7 @@ export function AiCaseAssistant({ ticket }: Props) {
             <Alert
               type="warning"
               showIcon
-              message="未检索到适用依据"
+              title="未检索到适用依据"
               description="以下建议为通用模板，请人工核实工单详情并查阅本部门内部制度。"
               style={{ marginBottom: 16 }}
             />
@@ -301,7 +310,7 @@ export function AiCaseAssistant({ ticket }: Props) {
                 type="info"
                 showIcon
                 style={{ marginBottom: 12 }}
-                message="本建议已完成人工审核。如需重新评估，请重新生成建议后再审核。"
+                title="本建议已完成人工审核。如需重新评估，请重新生成建议后再审核。"
               />
             )}
 

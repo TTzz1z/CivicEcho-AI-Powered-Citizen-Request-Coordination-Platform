@@ -315,7 +315,6 @@ def test_rag_answer_degrades_on_fake_citation(monkeypatch):
     svc.db = SimpleNamespace()
     svc.settings = SimpleNamespace(kb_rag_top_k=5)
 
-    citations = [{"index": 1, "title": "政策A", "excerpt": "路灯维修", "doc_id": 1}]
     chunks = [{
         "content": "路灯维修由市政负责",
         "document": {

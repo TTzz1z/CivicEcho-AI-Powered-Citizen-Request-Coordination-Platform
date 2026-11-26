@@ -14,6 +14,42 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(9, 9, 11, 0.16) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(9, 9, 11, 0.16);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(9, 9, 11, 0.28);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 html,
@@ -564,94 +600,9 @@ body {
   border-bottom-color: var(--ce-line);
 }
 
-/* Notifications */
-.notification-toolbar {
-  min-height: 54px;
-  margin-bottom: 16px;
-  padding: 10px 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
+/* Notifications (Split Inbox styles live in workspace.css) */
 
-.notification-list .ant-list-item {
-  padding: 16px 18px;
-  border-radius: 8px;
-  transition: background-color 0.15s ease;
-}
-
-.notification-list .notification-unread {
-  background: #fafafb;
-  box-shadow: inset 2px 0 0 var(--ce-accent);
-}
-
-.notification-icon {
-  width: 38px;
-  height: 38px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  color: var(--ce-ink);
-  background: #f4f5f7;
-  border: 1px solid var(--ce-line);
-}
-
-/* Aftercare */
-.aftercare-summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.aftercare-rule { margin: 16px 0 24px; }
-
-.section-heading {
-  margin: 24px 0 12px;
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.section-heading h3 { margin: 0 0 4px !important; }
-
-.follow-up-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.follow-up-card {
-  height: 100%;
-  overflow: hidden;
-}
-
-.follow-up-history { margin-top: 16px; }
-.follow-up-history .ant-timeline-item { padding-bottom: 12px; }
-
-.appeal-list { padding: 0 16px; }
-.appeal-list .ant-list-item { padding: 18px 4px; align-items: flex-start; }
-
-.appeal-sequence {
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  font-family: var(--ce-mono);
-  font-weight: 650;
-  color: #ffffff;
-  background: #09090b;
-}
-
-.appeal-copy p { margin: 8px 0; line-height: 1.7; }
-
-.appeal-result {
-  padding: 10px 12px;
-  border-left: 2px solid var(--ce-success);
-  background: #fafafb;
-}
+/* Aftercare (Split Case Tracker styles live in workspace.css) */
 
 .ai-json-result {
   white-space: pre-wrap;
@@ -695,14 +646,10 @@ body {
   overscroll-behavior: contain;
   border-left: 1px solid var(--ce-line);
   background: #fafafb;
-  padding: 16px;
+  padding: 14px 16px;
 }
 
 .chat-draft-aside .draft-panel {
-  position: sticky;
-  top: 0;
-  box-shadow: none;
-  border: 0;
   background: transparent;
 }
 

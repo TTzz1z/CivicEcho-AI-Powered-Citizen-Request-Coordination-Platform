@@ -28,7 +28,9 @@ from ..logging_config import request_id_context
 from ..model_governance import model_caller
 from ..schemas import SuccessResponse
 from ..services.kb_service import KnowledgeBaseService
-from .dependencies import get_user_principal, require_ai_rate_limit, require_upload_rate_limit
+from .dependencies import (
+    get_user_principal, require_ai_rate_limit, require_kb_admin_rate_limit, require_upload_rate_limit,
+)
 from .notifications import _format_sse
 
 logger = logging.getLogger(__name__)
@@ -526,6 +528,7 @@ def expire_document(
 def reindex_document(
     doc_id: int,
     principal: Principal = Depends(get_user_principal),
+    _: None = Depends(require_kb_admin_rate_limit),
     service: KnowledgeBaseService = Depends(get_service),
 ):
     """Re-parse and re-build vector index for a document."""
@@ -844,6 +847,7 @@ def create_eval_case(
 def run_eval(
     payload: EvalRunRequest,
     principal: Principal = Depends(get_user_principal),
+    _: None = Depends(require_kb_admin_rate_limit),
     service: KnowledgeBaseService = Depends(get_service),
 ):
     """Run RAG evaluation across all (or scenario-filtered) cases.

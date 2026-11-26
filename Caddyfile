@@ -4,6 +4,14 @@
 	handle @internal {
 		respond 404
 	}
+	@https protocol https
+	header @https Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	@sse path /api/v1/notifications/stream /api/v1/orchestrator/chat/stream /api/v1/kb/query/stream
+	handle @sse {
+		reverse_proxy frontend:80 {
+			flush_interval -1
+		}
+	}
 	handle {
 		# Use the same API body limits and response headers as the local gateway.
 		reverse_proxy frontend:80

@@ -4,7 +4,6 @@ import { KbRagPanel } from '../components/KbRagPanel'
 export function CitizenPolicyPage() {
   return (
     <KbRagPanel
-      eyebrow="CITIZEN POLICY RAG"
       title="政策咨询"
       description="查询已发布的政策和办事指南，查看回答引用的原文及有效日期。"
       enableFilters={false}

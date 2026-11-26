@@ -73,10 +73,13 @@ export function TicketsPage(){
   return <><PageHeader title={title} description={description} extra={query.isFetching&&<TicketStatusTag status="processing" label="正在同步"/>}/>
   <Card className="surface ticket-filters" styles={{body:{padding:'12px 16px'}}}>
     {isDepartment && <DepartmentQueueTabs filters={filters} onChange={update} />}
-    {(user?.role === 'agent' || user?.role === 'admin') && <Space wrap className="ticket-quick-views">
-      <Button type={!filters.work_queue && !filters.sla_state ? 'primary' : 'default'}
-        aria-pressed={!filters.work_queue && !filters.sla_state}
+    {(user?.role === 'agent' || user?.role === 'admin') && <Space wrap className="ticket-quick-views" align="center">
+      <Button type={!filters.status && !filters.work_queue && !filters.sla_state ? 'primary' : 'default'}
+        aria-pressed={!filters.status && !filters.work_queue && !filters.sla_state}
         onClick={() => update({ ...filters, page: 1, status: undefined, work_queue: undefined, sla_state: undefined })}>全部队列</Button>
+      <Button type={filters.status === 'accepted' && !filters.work_queue && !filters.sla_state ? 'primary' : 'default'}
+        aria-pressed={filters.status === 'accepted' && !filters.work_queue && !filters.sla_state}
+        onClick={() => update({ ...filters, page: 1, status: 'accepted', work_queue: undefined, sla_state: undefined })}>待派发（已受理）</Button>
       <Button type={filters.work_queue === 'awaiting_review' ? 'primary' : 'default'}
         aria-pressed={filters.work_queue === 'awaiting_review'}
         onClick={() => update({ ...filters, page: 1, status: undefined, work_queue: 'awaiting_review', sla_state: undefined })}>待复核</Button>
@@ -86,6 +89,7 @@ export function TicketsPage(){
       <Button type={filters.sla_state === 'due_soon' ? 'primary' : 'default'}
         aria-pressed={filters.sla_state === 'due_soon'}
         onClick={() => update({ ...filters, page: 1, status: undefined, work_queue: undefined, sla_state: 'due_soon' })}>即将超时</Button>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>仅“已受理”工单支持勾选批量派发</Typography.Text>
     </Space>}
     <Form key={`${filters.status ?? ''}|${filters.keyword ?? ''}`} className="ticket-filter-form" layout="inline"
       initialValues={{status:filters.status,keyword:filters.keyword}} onFinish={v=>update({...filters,page:1,status:v.status,keyword:v.keyword?.trim()})}>
@@ -130,7 +134,7 @@ export function TicketsPage(){
   </Drawer>
   <Card className="surface" styles={{body:{padding:0}}}>{query.isError?<ErrorState error={query.error} retry={()=>query.refetch()}/>:<WorkspaceTableRegion label={`${title}列表`}><TicketTable items={query.data?.items} total={query.data?.total} loading={query.isLoading} filters={filters} onChange={update} basePath={base} selectable={canBatchAssign} selectedRowKeys={selectedRowKeys} onSelectionChange={(_keys,rows)=>setSelectedRows(rows)}/></WorkspaceTableRegion>}</Card>
   <Modal title={`批量派发（已选 ${selectedRows.length} 条）`} open={batchModalOpen} onCancel={()=>setBatchModalOpen(false)} onOk={()=>batchForm.submit()} confirmLoading={batchMutation.isPending} okText="确认派发" cancelText="取消" destroyOnHidden>
-    <Alert type="info" showIcon message="仅“已受理”状态的工单可派发；如存在状态不符或版本冲突，将按单反馈结果。" style={{marginBottom:16}}/>
+    <Alert type="info" showIcon title="仅“已受理”状态的工单可派发；如存在状态不符或版本冲突，将按单反馈结果。" style={{marginBottom:16}}/>
     <Form form={batchForm} layout="vertical" onFinish={values=>batchMutation.mutate(values)}>
       <Form.Item name="department_id" label="责任部门" rules={[{required:true,message:'请选择责任部门'}]}>
         <Select placeholder="请选择责任部门" loading={departments.isLoading}
@@ -151,7 +155,7 @@ export function TicketsPage(){
     {batchResult && (
       <Space direction="vertical" size={14} style={{width:'100%'}}>
         <Alert type={batchResult.failed.length>0?'warning':'success'} showIcon
-          message={`成功 ${batchResult.succeeded.length} 条，失败 ${batchResult.failed.length} 条`}/>
+          title={`成功 ${batchResult.succeeded.length} 条，失败 ${batchResult.failed.length} 条`}/>
         {batchResult.succeeded.length>0 && (
           <div>
             <Typography.Text strong>派发成功（{batchResult.succeeded.length}）</Typography.Text>

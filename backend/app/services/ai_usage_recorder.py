@@ -26,7 +26,6 @@ from typing import TYPE_CHECKING, Optional
 from sqlalchemy.orm import Session
 
 from ..authorization import Principal
-from ..config import get_settings
 from ..llm_client import LlmResult
 from ..embedding_client import EmbeddingResult
 from ..models import AiUsageLogModel

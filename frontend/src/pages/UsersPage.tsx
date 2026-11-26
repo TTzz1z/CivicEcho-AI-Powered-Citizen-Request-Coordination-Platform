@@ -1,4 +1,4 @@
-import { Button, Card, Descriptions, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, message } from 'antd'
+import { App, Button, Card, Descriptions, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag } from 'antd'
 import { PlusOutlined, SearchOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -15,6 +15,7 @@ const roles: { value: Role; label: string }[] = [
 ]
 
 export function UsersPage() {
+  const { message } = App.useApp()
   const qc = useQueryClient()
   const [filters, setFilters] = useState<UserFilters>({ page: 1, page_size: 10, sort: 'created_at', order: 'desc' })
   const users = useQuery({ queryKey: ['users', filters], queryFn: () => listUsersPage(filters) })
@@ -53,7 +54,7 @@ export function UsersPage() {
   const deptName = (id?: number | null) => deps.data?.find(d => d.id === id)?.name || '—'
   const roleLabel = (role: Role) => roles.find(r => r.value === role)?.label || role
   return <>
-    <PageHeader eyebrow="IDENTITY MANAGEMENT" title="用户管理" description="列表由服务端分页、筛选和排序；修改密码、角色、部门或停用账号时旧登录凭据立即失效。" extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => show()}>创建用户</Button>} />
+    <PageHeader title="用户管理" description="管理平台账号、角色权限与部门归属；修改密码、变更角色或停用账号后，旧登录凭据将立即失效。" extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => show()}>创建用户</Button>} />
     <Card className="surface" style={{ marginBottom: 16 }}>
       <Form form={filterForm} layout="inline" className="ticket-filter-form" onFinish={v => setFilters(f => ({ ...f, ...v, keyword: v.keyword?.trim() || undefined, page: 1 }))}>
         <Form.Item name="keyword"><Input allowClear prefix={<SearchOutlined />} placeholder="用户名或显示名称" /></Form.Item>

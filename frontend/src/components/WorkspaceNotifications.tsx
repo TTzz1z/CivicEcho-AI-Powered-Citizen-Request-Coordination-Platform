@@ -1,9 +1,9 @@
-import { BellOutlined } from '@ant-design/icons'
+import { BellOutlined, CheckOutlined } from '@ant-design/icons'
 import { App, Badge, Button, Drawer, Empty, List, Space, Typography } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { listNotifications, notificationKeys, readNotification, streamNotifications } from '../api/aftercare'
+import { listNotifications, notificationKeys, readAllNotifications, readNotification, streamNotifications } from '../api/aftercare'
 import { ApiError, tokenStore } from '../api/client'
 import type { NotificationPage, User } from '../types'
 import { WorkspaceError, WorkspaceLoading } from './WorkspaceState'
@@ -22,6 +22,14 @@ export function WorkspaceNotifications({ user }: { user: User }) {
   const markRead = useMutation({
     mutationFn: readNotification,
     onSuccess: () => client.invalidateQueries({ queryKey: notificationKeys.all }),
+  })
+  const markAllRead = useMutation({
+    mutationFn: readAllNotifications,
+    onSuccess: () => {
+      message.success('已将全部通知标为已读')
+      void client.invalidateQueries({ queryKey: notificationKeys.all })
+    },
+    onError: err => message.error(err instanceof ApiError ? err.message : '全部标为已读失败，请重试'),
   })
   const lastEventIdRef = useRef<string | undefined>(undefined)
   const seenIdsRef = useRef<Set<string>>(new Set())
@@ -227,8 +235,39 @@ export function WorkspaceNotifications({ user }: { user: User }) {
   return <>
     <Button type="text" aria-label={unread ? `通知，${unread} 条未读` : '打开通知'} onClick={() => setOpen(true)}
       icon={<Badge count={unread} overflowCount={99}><BellOutlined aria-hidden /></Badge>} />
-    <Drawer title="最近通知" open={open} onClose={() => setOpen(false)} size="min(420px, 100vw)"
-      extra={<Link to={`/${rolePath}/notifications`} onClick={() => setOpen(false)}>查看全部通知</Link>}>
+    <Drawer
+      title={
+        <Space size={8} wrap>
+          <span>最近通知</span>
+          <span
+            className={`ce-sse-pill ${sseConnected ? 'is-live' : 'is-polling'}`}
+            role="status"
+            aria-label={sseConnected ? '通知实时连接中' : '通知轮询保护中'}
+          >
+            <span className={`ce-status-dot ${sseConnected ? 'tone-ok' : 'tone-muted'}`} aria-hidden="true" />
+            <span>{sseConnected ? '实时连接' : '轮询保护'}</span>
+          </span>
+        </Space>
+      }
+      open={open}
+      onClose={() => setOpen(false)}
+      size="min(420px, 100vw)"
+      extra={
+        <Space size={8}>
+          <Button
+            size="small"
+            type="text"
+            icon={<CheckOutlined aria-hidden />}
+            disabled={!unread || markAllRead.isPending}
+            loading={markAllRead.isPending}
+            onClick={() => markAllRead.mutate()}
+          >
+            全部已读
+          </Button>
+          <Link to={`/${rolePath}/notifications`} onClick={() => setOpen(false)}>查看全部通知</Link>
+        </Space>
+      }
+    >
       {recent.isLoading && <WorkspaceLoading label="正在加载通知" />}
       {recent.isError && <WorkspaceError error={recent.error} retry={() => void recent.refetch()} fallback="通知暂时无法加载" />}
       {markRead.isError && <WorkspaceError error={markRead.error} fallback="未能标为已读，请重试" />}

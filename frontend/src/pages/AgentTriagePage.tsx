@@ -1,19 +1,22 @@
 import { useState } from 'react'
-import { Alert, App, Button, Descriptions, Drawer, Input, List, Pagination, Space, Tabs, Tag, Typography } from 'antd'
+import { Alert, App, Button, Descriptions, Drawer, Form, Input, List, Modal, Pagination, Select, Space, Tabs, Tag, Typography } from 'antd'
 import { HistoryOutlined, InboxOutlined, SafetyCertificateOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
+import { listCategories, listDepartmentStaff, listDepartments } from '../api/admin'
+import { ApiError } from '../api/client'
 import { analyzeTicket, listHotspots, listSuggestions, reviewSuggestion } from '../api/intelligence'
-import { getTicket, listTickets, ticketKeys } from '../api/tickets'
+import { acceptTicket, assignTicket, getTicket, listTickets, ticketKeys } from '../api/tickets'
 import { useAuth } from '../auth/AuthContext'
 import { PageHeader } from '../components/PageHeader'
 import { SlaStatus } from '../components/SlaStatus'
 import { TicketStatusTag } from '../components/TicketStatusTag'
 import { AiSourceStatus } from '../components/AiSourceStatus'
-import { LegacySuggestionBody, SuggestionRisk, TriageSuggestion } from '../components/TriageSuggestion'
+import { LegacySuggestionBody, SuggestionRisk, triageCandidates, TriageSuggestion } from '../components/TriageSuggestion'
 import { TriageReview, type SaveTriageReview } from '../components/TriageReview'
 import { WorkspaceEmpty, WorkspaceError, WorkspaceLoading } from '../components/WorkspaceState'
-import type { AiSuggestion, Ticket, TicketFilters } from '../types'
+import type { AiSuggestion, Priority, Ticket, TicketFilters } from '../types'
+import { shouldIgnoreRowClick } from '../utils/tableRowClick'
 
 type QueueStatus = 'pending' | 'accepted'
 const reviewable: AiSuggestion['suggestion_type'][] = ['triage_assistant', 'assignment', 'summary', 'completeness', 'risk', 'similarity']
@@ -45,7 +48,17 @@ export function AgentTriagePage() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [hotspotsOpen, setHotspotsOpen] = useState(false)
   const [detailTab, setDetailTab] = useState('facts')
+  const [quickAction, setQuickAction] = useState<'accept' | 'assign' | null>(null)
+  const [quickForm] = Form.useForm<{ category_id?: number; priority?: Priority; department_id?: number; assigned_user_id?: number; remark: string }>()
+  const quickDeptId = Form.useWatch('department_id', quickForm)
   const hotspots = useQuery({ queryKey: ['ai', 'hotspots', user?.id], queryFn: () => listHotspots(30), enabled: hotspotsOpen })
+  const categories = useQuery({ queryKey: ['categories'], queryFn: listCategories, enabled: quickAction === 'accept' })
+  const departments = useQuery({ queryKey: ['departments'], queryFn: listDepartments, enabled: quickAction === 'assign' })
+  const deptStaff = useQuery({
+    queryKey: ['department-staff', quickDeptId],
+    queryFn: () => listDepartmentStaff(quickDeptId!),
+    enabled: quickAction === 'assign' && typeof quickDeptId === 'number' && quickDeptId > 0,
+  })
   const filters: TicketFilters = { status, page, page_size: PAGE_SIZE, keyword: keyword || undefined, sort: 'created_at', order: 'asc' }
   const queue = useQuery({ queryKey: [...ticketKeys.list(filters), user?.id], queryFn: () => listTickets(filters) })
   const ticketId = selected ?? queue.data?.items[0]?.ticket_id
@@ -89,6 +102,65 @@ export function AgentTriagePage() {
     if (!item) return Promise.resolve()
     return review.mutateAsync({ suggestion: item, decision, comment, editedContent })
   }
+  const quickMutation = useMutation({
+    mutationFn: async (values: { category_id?: number; priority?: Priority; department_id?: number; assigned_user_id?: number; remark: string }) => {
+      if (!ticket) throw new Error('未选择工单')
+      if (quickAction === 'accept') {
+        return acceptTicket(ticket.ticket_id, {
+          version: ticket.version,
+          category_id: values.category_id,
+          priority: values.priority || 'normal',
+          remark: values.remark.trim(),
+        })
+      }
+      return assignTicket(ticket.ticket_id, {
+        version: ticket.version,
+        department_id: values.department_id!,
+        assigned_user_id: values.assigned_user_id || undefined,
+        remark: values.remark.trim(),
+      })
+    },
+    onSuccess: () => {
+      void message.success(quickAction === 'accept' ? '工单已人工确认受理' : '工单已人工确认派发')
+      setQuickAction(null)
+      quickForm.resetFields()
+      void cache.invalidateQueries({ queryKey: ticketKeys.all })
+      if (ticketId) void cache.invalidateQueries({ queryKey: [...ticketKeys.detail(ticketId), user?.id] })
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.status === 409) {
+        void message.warning('工单数据已被他人更新，已为你刷新最新状态')
+        setQuickAction(null)
+        void cache.invalidateQueries({ queryKey: ticketKeys.all })
+        if (ticketId) void cache.invalidateQueries({ queryKey: [...ticketKeys.detail(ticketId), user?.id] })
+        return
+      }
+      void message.error(err instanceof Error ? err.message : '操作失败，请重试')
+    },
+  })
+  const openQuickAction = (action: 'accept' | 'assign') => {
+    quickForm.resetFields()
+    if (action === 'accept') {
+      const urgency = item?.result?.urgency as { level?: string } | undefined
+      const suggestedPriority = (['normal', 'expedited', 'urgent', 'major'] as const).includes(urgency?.level as Priority)
+        ? (urgency?.level as Priority)
+        : 'normal'
+      quickForm.setFieldsValue({
+        priority: suggestedPriority,
+        remark: '人工核对分诊建议后确认受理',
+      })
+    } else {
+      const topCandidate = item ? triageCandidates(item)[0]?.department_name : undefined
+      const matchedDept = typeof topCandidate === 'string'
+        ? departments.data?.find(d => d.is_active && d.name === topCandidate)
+        : undefined
+      quickForm.setFieldsValue({
+        department_id: matchedDept?.id,
+        remark: '人工核对分诊建议后确认派发责任部门',
+      })
+    }
+    setQuickAction(action)
+  }
   const resetSelection = (nextPage: number) => {
     setPage(nextPage)
     setSelected(undefined)
@@ -101,6 +173,13 @@ export function AgentTriagePage() {
   const loadHistory = () => {
     setHistoryOpen(true)
     void suggestions.refetch()
+  }
+  const selectRow = (id: string) => {
+    if (busy) return
+    setSelected(id)
+    setDetailTab('facts')
+    analyze.reset()
+    review.reset()
   }
 
   return (
@@ -130,15 +209,24 @@ export function AgentTriagePage() {
               <table className="triage-queue-table">
                 <thead><tr><th scope="col">工单</th><th scope="col" className="triage-summary-column">诉求摘要</th><th scope="col">状态</th></tr></thead>
                 <tbody>{queue.data.items.map((row) => (
-                  <tr key={row.ticket_id} className={row.ticket_id === ticketId ? 'triage-selected' : undefined}>
+                  <tr
+                    key={row.ticket_id}
+                    className={[row.ticket_id === ticketId ? 'triage-selected' : '', busy ? 'triage-row-busy' : ''].filter(Boolean).join(' ') || undefined}
+                    onClick={(event) => {
+                      if (busy || shouldIgnoreRowClick(event)) return
+                      selectRow(row.ticket_id)
+                    }}
+                  >
                     <th scope="row">
-                      <button type="button" className="triage-ticket-button workspace-reference" aria-pressed={row.ticket_id === ticketId} disabled={busy}
-                        onClick={() => {
-                          setSelected(row.ticket_id)
-                          setDetailTab('facts')
-                          analyze.reset()
-                          review.reset()
-                        }}>{row.ticket_id}</button>
+                      <button
+                        type="button"
+                        className="triage-ticket-button workspace-reference"
+                        aria-pressed={row.ticket_id === ticketId}
+                        disabled={busy}
+                        onClick={() => selectRow(row.ticket_id)}
+                      >
+                        {row.ticket_id}
+                      </button>
                       <span className="triage-summary-mobile">{row.description}</span>
                     </th>
                     <td className="triage-summary-column"><span>{row.description}</span></td>
@@ -177,7 +265,7 @@ export function AgentTriagePage() {
                 ]}/>
                 <section aria-labelledby="triage-review-title" className="triage-review">
                   <div className="triage-panel-head"><h3 id="triage-review-title">人工审核</h3></div>
-                  <TriageReview key={item?.id ?? ticketId} ticket={ticket} item={item} saving={review.isPending} error={review.error} onSave={save} />
+                  <TriageReview key={item?.id ?? ticketId} ticket={ticket} item={item} saving={review.isPending} error={review.error} onSave={save} onQuickAction={openQuickAction} />
                 </section>
               </>}
         </section>
@@ -211,6 +299,74 @@ export function AgentTriagePage() {
               description={entry.sample_ticket_ids.join('、')} /></List.Item>
           )} />}
       </Drawer>
+      <Modal
+        title={quickAction === 'accept' ? '人工确认受理工单' : '人工确认派发部门'}
+        open={Boolean(quickAction)}
+        onCancel={() => setQuickAction(null)}
+        onOk={() => quickForm.submit()}
+        confirmLoading={quickMutation.isPending}
+        okText={quickAction === 'accept' ? '确认受理' : '确认派发'}
+        cancelText="取消"
+        destroyOnHidden
+      >
+        <Alert
+          type="info"
+          showIcon
+          title={quickAction === 'accept'
+            ? '本操作由坐席人工核对后提交，将真实变更工单状态为“已受理”并写入审计日志。'
+            : '本操作由坐席人工核对后提交，将真实派发至所选责任部门并写入审计日志。'}
+          style={{ marginBottom: 16 }}
+        />
+        <Form form={quickForm} layout="vertical" onFinish={values => quickMutation.mutate(values)}>
+          {quickAction === 'accept' && (
+            <>
+              <Form.Item name="category_id" label="末级诉求分类" rules={[{ required: true, message: '请选择末级诉求分类' }]}>
+                <Select
+                  showSearch
+                  optionFilterProp="label"
+                  loading={categories.isLoading}
+                  placeholder="请选择末级诉求分类"
+                  options={categories.data
+                    ?.filter(c => c.is_active && !categories.data?.some(child => child.parent_id === c.id && child.is_active))
+                    .map(c => ({ value: c.id, label: `${c.name} · ${c.code}` }))}
+                />
+              </Form.Item>
+              <Form.Item name="priority" label="确认优先级" rules={[{ required: true, message: '请选择确认优先级' }]}>
+                <Select options={[
+                  { value: 'normal', label: '普通' },
+                  { value: 'expedited', label: '加急' },
+                  { value: 'urgent', label: '紧急' },
+                  { value: 'major', label: '重大事件' },
+                ]} />
+              </Form.Item>
+            </>
+          )}
+          {quickAction === 'assign' && (
+            <>
+              <Form.Item name="department_id" label="责任部门" rules={[{ required: true, message: '请选择责任部门' }]}>
+                <Select
+                  placeholder="请选择责任部门"
+                  loading={departments.isLoading}
+                  onChange={() => quickForm.setFieldValue('assigned_user_id', undefined)}
+                  options={departments.data?.filter(d => d.is_active).map(d => ({ value: d.id, label: d.name }))}
+                />
+              </Form.Item>
+              <Form.Item name="assigned_user_id" label="承办人（可选）">
+                <Select
+                  allowClear
+                  disabled={!quickDeptId}
+                  loading={deptStaff.isLoading}
+                  placeholder={quickDeptId ? '不指定则由部门自行认领' : '请先选择责任部门'}
+                  options={deptStaff.data?.filter(u => u.is_active).map(u => ({ value: u.id, label: u.display_name }))}
+                />
+              </Form.Item>
+            </>
+          )}
+          <Form.Item name="remark" label="操作备注" rules={[{ required: true, message: '请填写操作备注' }, { min: 2, message: '备注至少 2 个字符' }]}>
+            <Input.TextArea rows={3} maxLength={2000} showCount placeholder="说明人工核对与办理依据" />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   )
 }

@@ -27,6 +27,7 @@ class UserModel(Base):
     username: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     display_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    phone: Mapped[Optional[str]] = mapped_column(String(32))
     role: Mapped[str] = mapped_column(String(32), nullable=False)
     department_id: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("departments.id", ondelete="SET NULL"))
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -37,7 +38,10 @@ class UserModel(Base):
     directory_external_id: Mapped[Optional[str]] = mapped_column(String(255), unique=True)
     department: Mapped[Optional[DepartmentModel]] = relationship()
 
-    __table_args__ = (Index("ix_users_department_role", "department_id", "role"),)
+    __table_args__ = (
+        Index("ix_users_department_role", "department_id", "role"),
+        Index("uq_users_username_lower", func.lower(username), unique=True),
+    )
 
 
 class CategoryModel(Base):
@@ -693,7 +697,7 @@ class KbEvalRunModel(Base):
     no_evidence: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     retrieval_hit: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)
     citation_correct: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)
-    answer_faithful: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)
+    answer_faithful: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     expired_policy_blocked: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)
     permission_isolated: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)
     latency_ms: Mapped[Optional[int]] = mapped_column(Integer)

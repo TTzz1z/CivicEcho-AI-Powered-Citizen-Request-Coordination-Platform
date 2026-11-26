@@ -17,7 +17,7 @@ from ..schemas import (
     UserRead,
 )
 from ..services.auth_service import AuthService
-from .dependencies import get_user_principal, require_register_rate_limit
+from .dependencies import get_user_principal, require_change_password_rate_limit, require_register_rate_limit
 
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -60,6 +60,7 @@ def register(
 def change_password(
     payload: ChangePasswordRequest,
     principal: Principal = Depends(get_user_principal),
+    _: None = Depends(require_change_password_rate_limit),
     service: AuthService = Depends(get_auth_service),
 ):
     return SuccessResponse(data=service.change_password(principal, payload))

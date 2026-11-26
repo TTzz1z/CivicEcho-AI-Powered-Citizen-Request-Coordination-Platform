@@ -14,12 +14,13 @@ const decisionLabels: Record<ReviewDecision, string> = {
   helpful: '有帮助', not_helpful: '无帮助',
 }
 
-export function TriageReview({ ticket, item, saving, error, onSave }: {
+export function TriageReview({ ticket, item, saving, error, onSave, onQuickAction }: {
   ticket: Ticket | undefined
   item: AiSuggestion | undefined
   saving: boolean
   error: unknown
   onSave: SaveTriageReview
+  onQuickAction?: (action: 'accept' | 'assign') => void
 }) {
   const [comment, setComment] = useState('')
   const [editing, setEditing] = useState(false)
@@ -28,6 +29,7 @@ export function TriageReview({ ticket, item, saving, error, onSave }: {
   const canReview = eligible && item?.suggestion_type === 'triage_assistant'
   const candidates = item ? [...new Set(triageCandidates(item).map((candidate) => String(candidate.department_name)))] : []
   const lastDecision = item?.review_decision
+  const adopted = lastDecision === 'adopted' || lastDecision === 'adopted_with_edits'
   const save = (decision: ReviewDecision) => {
     void onSave(decision, comment.trim() || undefined).catch(() => undefined)
   }
@@ -55,8 +57,16 @@ export function TriageReview({ ticket, item, saving, error, onSave }: {
       {saving && <p role="status" className="triage-muted">正在保存审核记录…</p>}
       {Boolean(error) && !editing && <WorkspaceError error={error} fallback="审核记录保存失败。" />}
       <div className="triage-detail-action">
-        {ticket && <Link className="triage-detail-link" to={`/agent/tickets/${ticket.ticket_id}`} aria-label="前往工单详情继续办理">前往工单详情 <ArrowRightOutlined /></Link>}
-        <p>受理、派发与复核在工单详情办理。</p>
+        <div className="triage-quick-bar">
+          {ticket && <Link className="triage-detail-link" to={`/agent/tickets/${ticket.ticket_id}`} aria-label="前往工单详情继续办理">前往工单详情 <ArrowRightOutlined /></Link>}
+          {adopted && onQuickAction && ticket?.status === 'pending' && (
+            <Button size="small" type="primary" onClick={() => onQuickAction('accept')}>快捷受理</Button>
+          )}
+          {adopted && onQuickAction && ticket?.status === 'accepted' && (
+            <Button size="small" type="primary" onClick={() => onQuickAction('assign')}>快捷派发</Button>
+          )}
+        </div>
+        <p>受理、派发与复核须由人工核对确认，可在工单详情或采纳后快捷办理。</p>
       </div>
       <Modal title="记录修改后采纳" open={editing} onCancel={() => setEditing(false)} onOk={() => form.submit()}
         okText="保存修订记录" confirmLoading={saving} cancelButtonProps={{ disabled: saving }} closable={!saving}

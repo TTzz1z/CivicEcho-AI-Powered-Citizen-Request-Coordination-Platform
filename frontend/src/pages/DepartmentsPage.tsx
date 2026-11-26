@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Descriptions, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, message } from 'antd'
+import { Alert, App, Button, Card, Descriptions, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag } from 'antd'
 import { PlusOutlined, SearchOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -10,6 +10,7 @@ import { WorkspaceTableRegion } from '../components/WorkspaceTableRegion'
 import type { Department } from '../types'
 
 export function DepartmentsPage() {
+  const { message } = App.useApp()
   const qc = useQueryClient()
   const query = useQuery({ queryKey: ['departments'], queryFn: listDepartments })
   const [editing, setEditing] = useState<Department | null | undefined>()
@@ -50,7 +51,7 @@ export function DepartmentsPage() {
   }, [query.data, keyword, statusFilter])
   if (query.isError) return <ErrorState error={query.error} retry={() => query.refetch()} />
   return <>
-    <PageHeader eyebrow="ORGANIZATION" title="部门管理" description="停用部门后将不能接收新工单，历史工单与办理记录仍会保留。" extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditing(null); form.resetFields() }}>创建部门</Button>} />
+    <PageHeader title="部门管理" description="停用部门后将不能接收新工单，历史工单与办理记录仍会保留。" extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditing(null); form.resetFields() }}>创建部门</Button>} />
     <Card className="surface" style={{ marginBottom: 16 }}>
       <Space wrap>
         <Input allowClear prefix={<SearchOutlined />} placeholder="按部门编码、名称或职责搜索" style={{ width: 260 }} value={keyword} onChange={e => setKeyword(e.target.value)} />
@@ -106,7 +107,7 @@ export function DepartmentsPage() {
       ]} />}
     </Drawer>
     <Modal title={editing ? '编辑部门' : '创建部门'} open={editing !== undefined} onCancel={() => setEditing(undefined)} onOk={() => form.submit()} confirmLoading={save.isPending} width={520} destroyOnHidden>
-      <Alert type="info" showIcon message="部门编码创建后不可修改" style={{ marginBottom: 18 }} />
+      <Alert type="info" showIcon title="部门编码创建后不可修改" style={{ marginBottom: 18 }} />
       <Form form={form} layout="vertical" onFinish={v => save.mutate(v)}>
         <Form.Item name="code" label="部门编码" rules={[{ required: true }, { pattern: /^[a-z0-9-]+$/, message: '仅支持小写字母、数字和连字符' }]}><Input disabled={!!editing} /></Form.Item>
         <Form.Item name="name" label="部门名称" rules={[{ required: true }, { min: 2 }]}><Input /></Form.Item>

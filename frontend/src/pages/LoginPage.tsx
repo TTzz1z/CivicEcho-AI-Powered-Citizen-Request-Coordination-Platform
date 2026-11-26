@@ -1,6 +1,6 @@
 import { Alert, Button, Divider, Form, Input } from 'antd'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { login, register } from '../api/auth'
 import { ApiError } from '../api/client'
 import { getOidcConfig, type OidcConfig } from '../api/intelligence'
@@ -115,6 +115,7 @@ export function LoginPage() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [oidc, setOidc] = useState<OidcConfig | null>(null)
+  const modeTabRefs = useRef<Record<AuthMode, HTMLButtonElement | null>>({ login: null, register: null })
   const [searchParams] = useSearchParams()
   const demoParam = demoMode ? searchParams.get('demo') : null
   const initialDemo = demoMode && demoParam && Object.hasOwn(ROLE_PROFILES, demoParam) ? demoParam as DemoRoleKey : null
@@ -138,6 +139,21 @@ export function LoginPage() {
     if (mode === nextMode) return
     setMode(nextMode)
     setError('')
+  }
+
+  const handleModeTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, current: AuthMode) => {
+    let next: AuthMode | null = null
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      next = current === 'login' ? 'register' : 'login'
+    } else if (event.key === 'Home') {
+      next = 'login'
+    } else if (event.key === 'End') {
+      next = 'register'
+    }
+    if (!next) return
+    event.preventDefault()
+    switchMode(next)
+    modeTabRefs.current[next]?.focus()
   }
 
   const submit = async (v: { username: string; password: string }) => {
@@ -218,27 +234,37 @@ export function LoginPage() {
         <section className="login-form-wrap" aria-labelledby="login-heading">
           <div role="tablist" aria-label="账号入口切换" style={modeTabsStyle}>
             <button
+              id="auth-tab-login"
+              ref={(el) => { modeTabRefs.current.login = el }}
               type="button"
               role="tab"
               aria-selected={mode === 'login'}
+              aria-controls="auth-panel-login"
+              tabIndex={mode === 'login' ? 0 : -1}
               style={modeTabStyle(mode === 'login')}
               onClick={() => switchMode('login')}
+              onKeyDown={(event) => handleModeTabKeyDown(event, 'login')}
             >
               账号登录
             </button>
             <button
+              id="auth-tab-register"
+              ref={(el) => { modeTabRefs.current.register = el }}
               type="button"
               role="tab"
               aria-selected={mode === 'register'}
+              aria-controls="auth-panel-register"
+              tabIndex={mode === 'register' ? 0 : -1}
               style={modeTabStyle(mode === 'register')}
               onClick={() => switchMode('register')}
+              onKeyDown={(event) => handleModeTabKeyDown(event, 'register')}
             >
               市民注册
             </button>
           </div>
 
           {mode === 'login' ? (
-            <>
+            <div id="auth-panel-login" role="tabpanel" aria-labelledby="auth-tab-login">
               <h1 id="login-heading">登录倾听助手</h1>
               <p className="login-instruction">使用已分配的账号进入对应角色工作台</p>
               {error && <Alert className="login-error" role="alert" showIcon type="error" title={error} />}
@@ -280,9 +306,9 @@ export function LoginPage() {
                   ))}
                 </div>
               </div>}
-            </>
+            </div>
           ) : (
-            <>
+            <div id="auth-panel-register" role="tabpanel" aria-labelledby="auth-tab-register">
               <h1 id="login-heading">注册市民账号</h1>
               <p className="login-instruction">注册后即可在线提交诉求、查看办理进度并参与满意度评价</p>
               {error && <Alert className="login-error" role="alert" showIcon type={registerDisabled ? 'warning' : 'error'} title={error} />}
@@ -318,6 +344,7 @@ export function LoginPage() {
                 <Form.Item
                   label="联系电话（可选）"
                   name="phone"
+                  extra="填写后，提交工单草稿时将自动预填联系方式"
                   rules={[
                     {
                       validator: (_, value?: string) => {
@@ -379,7 +406,7 @@ export function LoginPage() {
                   注册并登录
                 </Button>
               </Form>
-            </>
+            </div>
           )}
         </section>
 

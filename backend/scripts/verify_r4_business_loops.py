@@ -312,7 +312,7 @@ def loop5_ai_three_way_review(agent_token, dept_token, citizen_token):
          f"status={current['status']}")
 
     # Verify audit_logs has the 3 review records
-    s, b = http("GET", f"/api/v1/admin/audit-logs?action=ai_advice_review&page=1&page_size=10",
+    s, b = http("GET", "/api/v1/admin/audit-logs?action=ai_advice_review&page=1&page_size=10",
                 # Use admin token via /login
                 login("admin_local"))
     items = b.get("data", {}).get("items", []) if s == 200 else []
@@ -322,7 +322,9 @@ def loop5_ai_three_way_review(agent_token, dept_token, citizen_token):
 
 
 def main():
-    print(f"=== R4 business loops verification ===")
+    import traceback
+
+    print("=== R4 business loops verification ===")
     print(f"API_BASE: {API_BASE}")
 
     citizen_token = login("citizen_local")
@@ -334,33 +336,33 @@ def main():
     try:
         loop1_satisfied_closure(citizen_token, agent_token, dept_token)
     except Exception as e:
-        import traceback; traceback.print_exc()
+        traceback.print_exc()
         step("loop1", False, f"EXC: {e}")
 
     try:
         loop2_appeal_reprocess(citizen_token, agent_token, dept_token, admin_token)
     except Exception as e:
-        import traceback; traceback.print_exc()
+        traceback.print_exc()
         step("loop2", False, f"EXC: {e}")
 
     with SessionLocal() as db:
         try:
             loop3_sla_notification(citizen_token, agent_token, dept_token, db)
         except Exception as e:
-            import traceback; traceback.print_exc()
+            traceback.print_exc()
             step("loop3", False, f"EXC: {e}")
 
     with SessionLocal() as db:
         try:
             loop4_follow_up_task(citizen_token, agent_token, dept_token, db)
         except Exception as e:
-            import traceback; traceback.print_exc()
+            traceback.print_exc()
             step("loop4", False, f"EXC: {e}")
 
     try:
         loop5_ai_three_way_review(agent_token, dept_token, citizen_token)
     except Exception as e:
-        import traceback; traceback.print_exc()
+        traceback.print_exc()
         step("loop5", False, f"EXC: {e}")
 
     print("\n" + "=" * 60)

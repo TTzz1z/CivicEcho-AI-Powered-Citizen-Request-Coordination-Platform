@@ -115,6 +115,19 @@ def require_register_rate_limit(request: Request) -> None:
     ).check(f"register:{_client_ip(request)}")
 
 
+def require_change_password_rate_limit(
+    request: Request,
+    principal: Principal = Depends(get_user_principal),
+) -> None:
+    settings = get_settings()
+    RateLimiter(
+        settings.change_password_rate_limit_attempts,
+        settings.change_password_rate_limit_window_seconds,
+        error_code="CHANGE_PASSWORD_RATE_LIMITED",
+        message="修改密码请求过于频繁，请稍后重试",
+    ).check(f"change_pw:{principal.user_id}:{_client_ip(request)}")
+
+
 def require_anon_ticket_rate_limit(
     request: Request,
     principal: Principal = Depends(get_current_principal),
@@ -128,6 +141,67 @@ def require_anon_ticket_rate_limit(
         error_code="TICKET_RATE_LIMITED",
         message="提交工单过于频繁，请稍后重试",
     ).check(f"anon_ticket:{_client_ip(request)}")
+
+
+def require_user_ticket_rate_limit(
+    request: Request,
+    principal: Principal = Depends(get_current_principal),
+) -> None:
+    if principal.kind != "user":
+        return
+    settings = get_settings()
+    RateLimiter(
+        settings.ticket_create_rate_limit_attempts,
+        settings.ticket_create_rate_limit_window_seconds,
+        error_code="TICKET_RATE_LIMITED",
+        message="提交工单过于频繁，请稍后重试",
+    ).check(f"user_ticket:{principal.user_id}:{_client_ip(request)}")
+
+
+def require_batch_assign_rate_limit(
+    request: Request,
+    principal: Principal = Depends(get_user_principal),
+) -> None:
+    settings = get_settings()
+    RateLimiter(
+        settings.batch_assign_rate_limit_attempts,
+        settings.batch_assign_rate_limit_window_seconds,
+        error_code="BATCH_ASSIGN_RATE_LIMITED",
+        message="批量派发请求过于频繁，请稍后重试",
+    ).check(f"batch_assign:{principal.user_id}:{_client_ip(request)}")
+
+
+def require_kb_admin_rate_limit(
+    request: Request,
+    principal: Principal = Depends(get_user_principal),
+) -> None:
+    settings = get_settings()
+    RateLimiter(
+        settings.kb_admin_rate_limit_attempts,
+        settings.kb_admin_rate_limit_window_seconds,
+        error_code="KB_ADMIN_RATE_LIMITED",
+        message="知识库运维操作过于频繁，请稍后重试",
+    ).check(f"kb_admin:{principal.user_id}:{_client_ip(request)}")
+
+
+def require_chat_rate_limit(
+    request: Request,
+    principal: Principal = Depends(get_optional_principal),
+) -> None:
+    if principal.kind == "service":
+        return
+    settings = get_settings()
+    key = (
+        f"chat:user:{principal.user_id}"
+        if principal.kind == "user" and principal.user_id is not None
+        else f"chat:ip:{_client_ip(request)}"
+    )
+    RateLimiter(
+        settings.chat_rate_limit_attempts,
+        settings.chat_rate_limit_window_seconds,
+        error_code="CHAT_RATE_LIMITED",
+        message="对话请求过于频繁，请稍后重试",
+    ).check(key)
 
 
 def require_upload_rate_limit(

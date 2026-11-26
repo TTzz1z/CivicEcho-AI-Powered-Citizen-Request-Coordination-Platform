@@ -1,11 +1,34 @@
+from collections.abc import Iterable
 from datetime import datetime, timezone
+import logging
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.dialects.postgresql import insert
 
 from ..authorization import Principal
 from ..models import AppealModel, FollowUpTaskModel, NotificationModel, PhoneFollowUpRecordModel, TicketModel, WorkOrderModel
+
+logger = logging.getLogger(__name__)
+NOTIFICATION_PG_CHANNEL = "civicecho_notifications"
+
+
+def notify_user_channel(db: Session, user_ids: Iterable[int]) -> None:
+    """Emit transactional PostgreSQL NOTIFY for affected notification recipients (best-effort)."""
+    unique_ids = sorted({int(uid) for uid in user_ids if uid is not None})
+    if not unique_ids:
+        return
+    try:
+        bind = db.get_bind()
+        if bind is None or bind.dialect.name != "postgresql":
+            return
+        for uid in unique_ids:
+            db.execute(
+                text("SELECT pg_notify(:channel, :payload)"),
+                {"channel": NOTIFICATION_PG_CHANNEL, "payload": str(uid)},
+            )
+    except Exception as exc:
+        logger.debug("pg_notify skipped: %s", type(exc).__name__)
 
 
 class NotificationRepository:
@@ -18,6 +41,7 @@ class NotificationRepository:
         rows = [{column.name: getattr(item, column.name) for column in NotificationModel.__table__.columns
                  if column.name not in {"created_at", "read_at"}} for item in items]
         self.db.execute(insert(NotificationModel).values(rows).on_conflict_do_nothing(index_elements=["event_key"]))
+        notify_user_channel(self.db, [item.recipient_user_id for item in items])
         if commit:
             self.db.commit()
 
@@ -40,6 +64,7 @@ class NotificationRepository:
         if item.status != "read":
             item.status = "read"
             item.read_at = datetime.now(timezone.utc)
+            notify_user_channel(self.db, [user_id])
             self.db.commit()
             self.db.refresh(item)
         return item
@@ -52,6 +77,8 @@ class NotificationRepository:
         for item in items:
             item.status = "read"
             item.read_at = now
+        if items:
+            notify_user_channel(self.db, [user_id])
         self.db.commit()
         return len(items)
 
@@ -104,16 +131,20 @@ class NotificationRepository:
     ) -> tuple[int, list[NotificationModel], tuple[datetime, str] | None]:
         unread_count = self.unread_count_for_user(user_id)
         if cursor is None:
-            items = list(self.db.scalars(
+            # Fetch the most recent `limit` unread notifications and present chronologically,
+            # while anchoring the stream cursor at the user's latest notification overall so
+            # subsequent polls never replay older already-read rows when unread > limit.
+            recent_unread = list(self.db.scalars(
                 select(NotificationModel)
                 .where(
                     NotificationModel.recipient_user_id == user_id,
                     NotificationModel.status == "unread",
                 )
-                .order_by(NotificationModel.created_at.asc(), NotificationModel.id.asc())
+                .order_by(NotificationModel.created_at.desc(), NotificationModel.id.desc())
                 .limit(limit)
             ).all())
-            next_cursor = (items[-1].created_at, items[-1].id) if items else self.latest_stream_cursor(user_id)
+            items = list(reversed(recent_unread))
+            next_cursor = self.latest_stream_cursor(user_id)
             if next_cursor is None:
                 next_cursor = (datetime.now(timezone.utc), "")
             return unread_count, items, next_cursor

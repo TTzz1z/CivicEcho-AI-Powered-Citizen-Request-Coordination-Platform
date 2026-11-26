@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import {
-  Alert, Button, Card, Col, Descriptions,
-  Form, Grid, Input, Modal, Popconfirm, Row, Select, Space, Table, Tabs, Tag,
-  Typography, Upload, message,
+  App, Button, Card, Col, Descriptions, Drawer, Dropdown,
+  Form, Grid, Input, Modal, Row, Select, Space, Table, Tabs, Tag,
+  Typography, Upload,
+  type MenuProps,
   type TableProps,
 } from 'antd'
 import {
-  DownloadOutlined, EditOutlined, InboxOutlined, ReloadOutlined, UploadOutlined,
+  DownOutlined, DownloadOutlined, EditOutlined, InboxOutlined, InfoCircleOutlined, UploadOutlined,
 } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../auth/AuthContext'
@@ -40,10 +41,16 @@ const KB_TYPE_OPTIONS: { label: string; value: KbType }[] = [
 ]
 
 const VISIBILITY_OPTIONS: { label: string; value: KbVisibility }[] = [
-  { label: '公开（市民可见）', value: 'PUBLIC' },
-  { label: '本部门可见', value: 'DEPARTMENT' },
-  { label: '内部（仅管理员）', value: 'INTERNAL' },
+  { label: '公开可见（市民可见）', value: 'PUBLIC' },
+  { label: '仅本部门', value: 'DEPARTMENT' },
+  { label: '内部留存（仅管理员）', value: 'INTERNAL' },
 ]
+
+const VISIBILITY_LABELS: Record<KbVisibility, { label: string; color: string }> = {
+  PUBLIC: { label: '公开可见', color: 'green' },
+  DEPARTMENT: { label: '仅本部门', color: 'blue' },
+  INTERNAL: { label: '内部留存', color: 'red' },
+}
 
 const STATUS_LABELS: Record<KbDocStatus, { label: string; color: string }> = {
   DRAFT: { label: '草稿', color: 'default' },
@@ -61,7 +68,6 @@ export function DepartmentKbPage() {
   return (
     <>
       <PageHeader
-        eyebrow="DEPARTMENT KB"
         title={isAdmin ? '部门文档维护' : '政策知识库管理'}
         description={isAdmin
           ? '维护各部门知识文档：上传、编辑、提交审核、重建索引与反馈处理（治理审核请走「知识库治理审核」）。'
@@ -84,6 +90,7 @@ export function DepartmentKbPage() {
 
 function DocumentsTab() {
   const { user } = useAuth()
+  const { message, modal } = App.useApp()
   const [filters, setFilters] = useState<KbDocFilters>({ page: 1, page_size: 20 })
   const [selectedDocId, setSelectedDocId] = useState<number | null>(null)
   const qc = useQueryClient()
@@ -130,44 +137,160 @@ function DocumentsTab() {
   })
 
   const compact = !Grid.useBreakpoint().md
-  const documentActions = (_: unknown, r: KbDocument) => (
-    <Space size="small" wrap>
-      {(r.status === 'DRAFT' || r.status === 'REJECTED') && (
-        <Button size="small" type="primary" loading={submitReview.isPending} onClick={() => submitReview.mutate(r.id)}>提交审核</Button>
-      )}
-      {r.status === 'PUBLISHED' && <>
-        <Button size="small" danger loading={withdraw.isPending} onClick={() => withdraw.mutate(r.id)}>下线</Button>
-        <Popconfirm title="确认标记为已失效？" onConfirm={() => expire.mutate(r.id)}><Button size="small">标记失效</Button></Popconfirm>
-      </>}
-      <Button size="small" icon={<ReloadOutlined />} loading={reindex.isPending} onClick={() => reindex.mutate(r.id)}>重建索引</Button>
-      {user?.role === 'admin' && (r.status === 'DRAFT' || r.status === 'REJECTED') && (
-        <Popconfirm title="直接发布此文档？" onConfirm={() => directPublish.mutate(r.id)}><Button size="small" type="primary" ghost>直发</Button></Popconfirm>
-      )}
-    </Space>
-  )
+  const documentActions = (_: unknown, r: KbDocument) => {
+    const canSubmit = r.status === 'DRAFT' || r.status === 'REJECTED'
+    const menuItems: NonNullable<MenuProps['items']> = [
+      {
+        key: 'detail',
+        label: '查看详情',
+        onClick: () => setSelectedDocId(r.id),
+      },
+    ]
+    if (canSubmit) {
+      menuItems.push({
+        key: 'reindex',
+        label: '重建索引',
+        disabled: reindex.isPending,
+        onClick: () => reindex.mutate(r.id),
+      })
+      if (user?.role === 'admin') {
+        menuItems.push({
+          key: 'direct-publish',
+          label: '直接发布',
+          disabled: directPublish.isPending,
+          onClick: () => {
+            modal.confirm({
+              title: '直接发布此文档？',
+              content: `文档《${r.title}》将跳过审核直接对外生效。`,
+              okText: '确认发布',
+              cancelText: '取消',
+              onOk: () => directPublish.mutateAsync(r.id),
+            })
+          },
+        })
+      }
+    }
+    if (r.status === 'PUBLISHED') {
+      menuItems.push(
+        {
+          key: 'expire',
+          label: '标记失效',
+          disabled: expire.isPending,
+          onClick: () => {
+            modal.confirm({
+              title: '确认标记为已失效？',
+              content: `标记后《${r.title}》将不再作为有效政策引用。`,
+              okText: '确认标记',
+              cancelText: '取消',
+              onOk: () => expire.mutateAsync(r.id),
+            })
+          },
+        },
+        {
+          key: 'withdraw',
+          label: '下线文档',
+          danger: true,
+          disabled: withdraw.isPending,
+          onClick: () => {
+            modal.confirm({
+              title: '确认下线该文档？',
+              content: `下线后《${r.title}》将立即停止检索召回。`,
+              okText: '确认下线',
+              okButtonProps: { danger: true },
+              cancelText: '取消',
+              onOk: () => withdraw.mutateAsync(r.id),
+            })
+          },
+        },
+      )
+    }
+
+    return (
+      <Space size={4} className="kb-table-nowrap">
+        {canSubmit ? (
+          <Button
+            size="small"
+            type="link"
+            style={{ paddingInline: 4 }}
+            loading={submitReview.isPending}
+            onClick={() => submitReview.mutate(r.id)}
+          >
+            提交审核
+          </Button>
+        ) : (
+          <Button
+            size="small"
+            type="link"
+            style={{ paddingInline: 4 }}
+            loading={reindex.isPending}
+            onClick={() => reindex.mutate(r.id)}
+          >
+            重建索引
+          </Button>
+        )}
+        <Dropdown menu={{ items: menuItems }} trigger={['click']}>
+          <Button size="small" type="link" style={{ paddingInline: 4 }} aria-label={`更多操作 ${r.title}`}>
+            更多 <DownOutlined style={{ fontSize: 10 }} />
+          </Button>
+        </Dropdown>
+      </Space>
+    )
+  }
 
   const columns: NonNullable<TableProps<KbDocument>['columns']> = [
-    { title: 'ID', dataIndex: 'id', width: 70 },
-    { title: '标题', dataIndex: 'title',
+    {
+      title: '标题',
+      dataIndex: 'title',
+      ellipsis: { showTitle: true },
       render: (t: string, r: KbDocument) => (
         <button type="button" className="kb-document-link" onClick={() => setSelectedDocId(r.id)}>{t}</button>
-      ) },
-    { title: '文号', dataIndex: 'doc_number', width: 140, ellipsis: true },
-    { title: '类型', dataIndex: 'kb_type', width: 100,
-      render: (t: KbType) => <Tag>{kbTypeLabel(t)}</Tag> },
-    { title: '公开范围', dataIndex: 'visibility', width: 100,
-      render: (v: KbVisibility) => <Tag color={v === 'PUBLIC' ? 'green' : v === 'DEPARTMENT' ? 'blue' : 'red'}>{v}</Tag> },
-    { title: '版本', dataIndex: 'version', width: 60 },
-    { title: '状态', dataIndex: 'status', width: compact ? 80 : 100,
+      ),
+    },
+    {
+      title: '文号',
+      dataIndex: 'doc_number',
+      width: 148,
+      ellipsis: true,
+      render: (v?: string | null) => v || '—',
+    },
+    {
+      title: '类型',
+      dataIndex: 'kb_type',
+      width: 102,
+      render: (t: KbType) => <Tag style={{ marginInlineEnd: 0 }}>{kbTypeLabel(t)}</Tag>,
+    },
+    {
+      title: '公开范围',
+      dataIndex: 'visibility',
+      width: 96,
+      render: (v: KbVisibility) => {
+        const meta = VISIBILITY_LABELS[v]
+        return <Tag color={meta?.color} style={{ marginInlineEnd: 0 }}>{meta?.label || v}</Tag>
+      },
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: compact ? 80 : 90,
       render: (s: KbDocStatus) => {
         const meta = STATUS_LABELS[s]
-        return <Tag color={meta.color}>{meta.label}</Tag>
-      } },
-    { title: '切片', dataIndex: 'chunk_count', width: 60 },
-    { title: '部门', dataIndex: 'department_name', width: 120, ellipsis: true },
-    { title: '发布时间', dataIndex: 'published_at', width: 110,
-      render: (v?: string | null) => v ? v.slice(0, 10) : '—' },
-    { title: '操作', key: 'actions', width: 280, fixed: 'right', render: documentActions },
+        return <Tag color={meta.color} style={{ marginInlineEnd: 0 }}>{meta.label}</Tag>
+      },
+    },
+    {
+      title: '部门',
+      dataIndex: 'department_name',
+      width: 112,
+      ellipsis: true,
+      render: (v?: string | null) => v || '—',
+    },
+    {
+      title: '发布时间',
+      dataIndex: 'published_at',
+      width: 104,
+      render: (v?: string | null) => <span className="kb-table-mono">{v ? v.slice(0, 10) : '—'}</span>,
+    },
+    { title: '操作', key: 'actions', width: 132, render: documentActions },
   ]
   const visibleColumns = compact ? columns.filter(column => 'dataIndex' in column && ['title', 'status'].includes(String(column.dataIndex))) : columns
 
@@ -207,7 +330,7 @@ function DocumentsTab() {
             loading={list.isLoading}
             dataSource={list.data?.items}
             columns={visibleColumns}
-            scroll={compact ? undefined : { x: 1400 }}
+            scroll={compact ? undefined : { x: 940 }}
             expandable={compact ? {
               expandedRowRender: record => documentActions(null, record),
               expandIcon: ({ expanded, onExpand, record }) => <Button size="small" type="text" aria-expanded={expanded} aria-label={expanded ? '收起文档操作' : '展开文档操作'} onClick={event => onExpand(record, event)}>{expanded ? '−' : '+'}</Button>,
@@ -241,22 +364,24 @@ function DocumentDetailDrawer({ docId, onClose }: { docId: number; onClose: () =
   })
 
   return (
-    <Modal
+    <Drawer
       open
       title={detail.data?.title || '文档详情'}
-      onCancel={onClose}
-      footer={[
-        <Button key="versions" onClick={() => setVersionsOpen(true)}>版本历史</Button>,
-        <Button key="chunks" onClick={() => setChunksOpen(true)}>切片预览</Button>,
-        <Button key="download" icon={<DownloadOutlined />} href={`/api/v1/kb/documents/${docId}/download`} target="_blank">
-          下载源文件
-        </Button>,
-        detail.data && (detail.data.status === 'DRAFT' || detail.data.status === 'REJECTED') && (
-          <Button key="edit" type="primary" icon={<EditOutlined />} onClick={() => setEditOpen(true)}>编辑元数据</Button>
-        ),
-        <Button key="close" onClick={onClose}>关闭</Button>,
-      ].filter(Boolean) as React.ReactNode[]}
-      width={900}
+      onClose={onClose}
+      size="min(760px, 100vw)"
+      footer={
+        <Space wrap style={{ width: '100%', justifyContent: 'flex-end' }}>
+          <Button onClick={() => setVersionsOpen(true)}>版本历史</Button>
+          <Button onClick={() => setChunksOpen(true)}>切片预览</Button>
+          <Button icon={<DownloadOutlined />} href={`/api/v1/kb/documents/${docId}/download`} target="_blank">
+            下载源文件
+          </Button>
+          {detail.data && (detail.data.status === 'DRAFT' || detail.data.status === 'REJECTED') && (
+            <Button type="primary" icon={<EditOutlined />} onClick={() => setEditOpen(true)}>编辑元数据</Button>
+          )}
+          <Button onClick={onClose}>关闭</Button>
+        </Space>
+      }
     >
       {detail.isLoading ? (
         <WorkspaceLoading label="正在加载文档详情" />
@@ -265,10 +390,19 @@ function DocumentDetailDrawer({ docId, onClose }: { docId: number; onClose: () =
       ) : detail.data ? (
         <Descriptions size="small" column={{ xs: 1, sm: 2 }} bordered>
           <Descriptions.Item label="标题" span={2}>{detail.data.title}</Descriptions.Item>
+          <Descriptions.Item label="文档 ID">
+            <span className="workspace-reference">#{detail.data.id}</span>
+          </Descriptions.Item>
           <Descriptions.Item label="文号">{detail.data.doc_number || '—'}</Descriptions.Item>
           <Descriptions.Item label="类型"><Tag>{kbTypeLabel(detail.data.kb_type)}</Tag></Descriptions.Item>
-          <Descriptions.Item label="公开范围"><Tag>{detail.data.visibility}</Tag></Descriptions.Item>
-          <Descriptions.Item label="状态"><Tag>{STATUS_LABELS[detail.data.status].label}</Tag></Descriptions.Item>
+          <Descriptions.Item label="公开范围">
+            <Tag color={VISIBILITY_LABELS[detail.data.visibility]?.color}>
+              {VISIBILITY_LABELS[detail.data.visibility]?.label || detail.data.visibility}
+            </Tag>
+          </Descriptions.Item>
+          <Descriptions.Item label="状态">
+            <Tag color={STATUS_LABELS[detail.data.status].color}>{STATUS_LABELS[detail.data.status].label}</Tag>
+          </Descriptions.Item>
           <Descriptions.Item label="版本">v{detail.data.version}</Descriptions.Item>
           <Descriptions.Item label="切片数">{detail.data.chunk_count}</Descriptions.Item>
           <Descriptions.Item label="部门">{detail.data.department_name || '—'}</Descriptions.Item>
@@ -303,11 +437,12 @@ function DocumentDetailDrawer({ docId, onClose }: { docId: number; onClose: () =
       )}
       {versionsOpen && <VersionsModal docId={docId} onClose={() => setVersionsOpen(false)} />}
       {chunksOpen && <ChunksModal docId={docId} onClose={() => setChunksOpen(false)} />}
-    </Modal>
+    </Drawer>
   )
 }
 
 function EditMetadataModal({ doc, onClose }: { doc: ReturnType<typeof getKbDocument> extends Promise<infer T> ? T : never; onClose: () => void }) {
+  const { message } = App.useApp()
   const [form] = Form.useForm()
   const qc = useQueryClient()
   const update = useMutation({
@@ -411,13 +546,10 @@ function ChunksModal({ docId, onClose }: { docId: number; onClose: () => void })
         <ErrorState error={chunks.error} retry={() => chunks.refetch()} />
       ) : (
         <>
-          <Alert
-            type="info"
-            showIcon
-            message={`共 ${chunks.data?.total || 0} 个切片`}
-            description="切片用于 RAG 检索，每个切片包含原文片段、字符数与关键词。"
-            style={{ marginBottom: 12 }}
-          />
+          <div className="kb-tab-hint" role="note">
+            <InfoCircleOutlined aria-hidden />
+            <span><strong>共 {chunks.data?.total || 0} 个切片</strong>切片用于政策检索，每个切片包含原文片段、字符数与关键词。</span>
+          </div>
           <Table
             rowKey="id"
             size="small"
@@ -456,6 +588,7 @@ function ChunksModal({ docId, onClose }: { docId: number; onClose: () => void })
 
 function UploadTab() {
   const { user } = useAuth()
+  const { message } = App.useApp()
   const [form] = Form.useForm()
   const [file, setFile] = useState<File | null>(null)
   const qc = useQueryClient()
@@ -485,14 +618,10 @@ function UploadTab() {
 
   return (
     <Card className="surface">
-      <Alert
-        type="info"
-        showIcon
-        icon={<UploadOutlined />}
-        message="支持 PDF / Word / Markdown / Text 文件"
-        description="系统将自动解析文件内容、分片、向量化并入库。扫描版 PDF 将标记为需要 OCR。"
-        style={{ marginBottom: 16 }}
-      />
+      <div className="kb-tab-hint" role="note">
+        <UploadOutlined aria-hidden />
+        <span><strong>支持 PDF / Word / Markdown / Text</strong>上传后自动解析、分片并向量化入库，扫描版 PDF 将标记待 OCR。</span>
+      </div>
       <Form form={form} layout="vertical" style={{ maxWidth: 720 }}>
         <Form.Item label="选择文件" required>
           <Dragger
@@ -562,6 +691,7 @@ function UploadTab() {
 // ========== Raw Content Tab ==========
 
 function RawContentTab() {
+  const { message } = App.useApp()
   const [form] = Form.useForm()
   const qc = useQueryClient()
   const create = useMutation({
@@ -575,13 +705,10 @@ function RawContentTab() {
   })
   return (
     <Card className="surface">
-      <Alert
-        type="info"
-        showIcon
-        message="直接录入政策文本"
-        description="适用于无源文件的小段政策内容、常见问题与内部制度。文本将自动分片并向量化。"
-        style={{ marginBottom: 16 }}
-      />
+      <div className="kb-tab-hint" role="note">
+        <InfoCircleOutlined aria-hidden />
+        <span><strong>直接录入政策文本</strong>适用于无源文件的短政策、常见问题与内部制度，提交后自动分片索引。</span>
+      </div>
       <Form form={form} layout="vertical" style={{ maxWidth: 720 }}
         initialValues={{ kb_type: 'policy', visibility: 'PUBLIC' }}>
         <Form.Item name="title" label="标题" rules={[{ required: true, min: 2, max: 500 }]}>

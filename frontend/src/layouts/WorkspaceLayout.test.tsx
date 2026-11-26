@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -146,5 +146,45 @@ describe('WorkspaceLayout change password modal', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: '修改密码' })).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('WorkspaceLayout interactive breadcrumbs', () => {
+  function renderWithRoutes(initialPath: string) {
+    return renderApp(
+      <MemoryRouter initialEntries={[initialPath]}>
+        <Routes>
+          <Route path="/welcome" element={<div>产品首页内容</div>} />
+          <Route element={<WorkspaceLayout />}>
+            <Route path="/citizen/chat" element={<div>市民智能对话首页</div>} />
+            <Route path="/citizen/tickets" element={<div>我的工单列表页</div>} />
+            <Route path="/citizen/tickets/:ticketId" element={<div>工单详情页</div>} />
+            <Route path="/citizen/intelligence" element={<div>智能诉求检查页</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it('navigates across ticket detail parent, workspace home, and product welcome via breadcrumbs', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderWithRoutes('/citizen/tickets/QT2026110000000013')
+
+    const nav = screen.getByRole('navigation', { name: '面包屑导航' })
+    expect(within(nav).getByText('QT2026110000000013')).toHaveAttribute('aria-current', 'page')
+
+    // Click parent module crumb "我的工单" -> returns to list page
+    await user.click(within(nav).getByRole('link', { name: '我的工单' }))
+    expect(await screen.findByText('我的工单列表页')).toBeInTheDocument()
+    expect(within(nav).getByText('我的工单')).toHaveAttribute('aria-current', 'page')
+
+    // Click workspace crumb "市民服务" -> returns to citizen default home (/citizen/chat)
+    await user.click(within(nav).getByRole('link', { name: '市民服务' }))
+    expect(await screen.findByText('市民智能对话首页')).toBeInTheDocument()
+    expect(within(nav).getByText('智能对话')).toHaveAttribute('aria-current', 'page')
+
+    // Click brand crumb "CivicEcho" -> navigates to /welcome
+    await user.click(within(nav).getByRole('link', { name: 'CivicEcho' }))
+    expect(await screen.findByText('产品首页内容')).toBeInTheDocument()
   })
 })

@@ -22,14 +22,14 @@ clean:
 	rm -rf docs/_build
 
 lint:
-	ruff check backend/app backend/tests
+	ruff check backend/app backend/tests backend/migrations backend/scripts
 
 test:
-	pytest -q backend/tests
+	cd backend && pytest -q
 
 ci-static:
-	python -m compileall -q backend/app backend/tests
-	ruff check --select E9,F63,F7,F82 backend/app backend/tests
+	python -m compileall -q backend/app backend/tests backend/migrations backend/scripts
+	ruff check --select E9,F63,F7,F82 backend/app backend/tests backend/migrations backend/scripts
 
 ci-backend:
 	docker compose exec -T backend pip install -r requirements-dev.txt
@@ -37,8 +37,8 @@ ci-backend:
 
 ci-integration:
 	docker compose up -d --build --wait
-	docker compose exec -T -e LOCAL_SEED_PASSWORD backend python -m app.seed_local
-	python scripts/docker_round4_integration.py
+	docker compose exec -T -e SEED_PASSWORD -e SEED_PROFILE=demo backend python -m app.seed
+	docker compose exec -T -e SEED_PASSWORD backend python -m scripts.verify_r4_business_loops
 
 demo:
 	docker compose up -d --build --wait

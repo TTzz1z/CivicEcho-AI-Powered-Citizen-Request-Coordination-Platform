@@ -1,7 +1,16 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Alert, Button, Card, Descriptions, Empty, Form, Input, List, Modal, Radio, Select, Space, Statistic, Tag, Timeline, Typography, message } from 'antd'
-import { CustomerServiceOutlined, FileProtectOutlined, PhoneOutlined, RedoOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
+import { Alert, App, Button, Empty, Form, Input, Modal, Radio, Segmented, Select, Space, Spin, Timeline } from 'antd'
+import {
+  ArrowRightOutlined,
+  CheckCircleFilled,
+  CloseCircleFilled,
+  ClockCircleOutlined,
+  FileProtectOutlined,
+  InfoCircleOutlined,
+  PhoneOutlined,
+  RedoOutlined,
+} from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { aftercareKeys, createAppeal, listAppeals, listFollowUps, recordPhoneFollowUp, reviewAppeal } from '../api/aftercare'
@@ -11,26 +20,88 @@ import type { Appeal, FollowUpTask } from '../types'
 import { PageHeader } from '../components/PageHeader'
 import { ErrorState } from '../components/ErrorState'
 
-const appealLabels: Record<string, string> = { submitted: '待审核', approved: '审核通过', rejected: '已驳回', reprocessing: '重新办理中', completed: '申诉处理完成' }
-const appealColors: Record<string, string> = { submitted: 'gold', approved: 'green', rejected: 'red', reprocessing: 'blue', completed: 'cyan' }
-const taskLabels: Record<string, string> = { pending: '待回访', in_progress: '继续回访', completed: '已完成', cancelled: '已取消' }
-const contactLabels: Record<string, string> = { reached: '已接通', no_answer: '无人接听', wrong_number: '号码有误' }
-const outcomeLabels: Record<string, string> = { confirmed: '确认办结', needs_followup: '继续回访', appeal_requested: '市民拟申诉' }
+type AppealFilter = 'all' | 'submitted' | 'reprocessing' | 'completed' | 'rejected' | 'finished'
+
+const appealLabels: Record<string, string> = {
+  submitted: '待审核',
+  approved: '审核通过',
+  rejected: '已驳回',
+  reprocessing: '重新办理中',
+  completed: '申诉处理完成',
+}
+
+const appealTones: Record<string, 'warn' | 'ok' | 'err' | 'flow'> = {
+  submitted: 'warn',
+  approved: 'ok',
+  rejected: 'err',
+  reprocessing: 'flow',
+  completed: 'ok',
+}
+
+const taskLabels: Record<string, string> = {
+  pending: '待回访',
+  in_progress: '继续回访',
+  completed: '已完成',
+  cancelled: '已取消',
+}
+
+const taskTones: Record<string, 'warn' | 'flow' | 'ok' | 'muted'> = {
+  pending: 'warn',
+  in_progress: 'flow',
+  completed: 'ok',
+  cancelled: 'muted',
+}
+
+const contactLabels: Record<string, string> = {
+  reached: '已接通',
+  no_answer: '无人接听',
+  wrong_number: '号码有误',
+}
+
+const outcomeLabels: Record<string, string> = {
+  confirmed: '确认办结',
+  needs_followup: '继续回访',
+  appeal_requested: '市民拟申诉',
+}
+
+const STEP_LABELS = ['提交申诉', '审核受理', '重新办理', '办结闭环'] as const
 
 function roleRoutePrefix(role?: string) {
   return role === 'department_staff' ? 'department' : (role || 'citizen')
 }
 
+function getStepState(status: string, stepIndex: number): 'done' | 'active' | 'error' | 'pending' {
+  if (status === 'rejected') {
+    if (stepIndex === 0) return 'done'
+    if (stepIndex === 1) return 'error'
+    return 'pending'
+  }
+  if (status === 'completed') return 'done'
+  if (status === 'reprocessing' || status === 'approved') {
+    if (stepIndex < 2) return 'done'
+    if (stepIndex === 2) return 'active'
+    return 'pending'
+  }
+  // submitted
+  if (stepIndex === 0) return 'done'
+  if (stepIndex === 1) return 'active'
+  return 'pending'
+}
+
 export function AftercarePage() {
   const { user } = useAuth()
+  const { message } = App.useApp()
   const qc = useQueryClient()
+
   const [appealOpen, setAppealOpen] = useState(false)
   const [reviewing, setReviewing] = useState<Appeal | null>(null)
   const [calling, setCalling] = useState<FollowUpTask | null>(null)
-  const [appealStatus, setAppealStatus] = useState<string>('all')
+  const [appealStatus, setAppealStatus] = useState<AppealFilter>('all')
+  const [selectedAppealId, setSelectedAppealId] = useState<string | null>(null)
   const [appealForm] = Form.useForm()
   const [reviewForm] = Form.useForm()
   const [callForm] = Form.useForm()
+
   const canCall = user?.role === 'agent' || user?.role === 'admin'
   const canReview = user?.role === 'admin'
   const prefix = roleRoutePrefix(user?.role)
@@ -49,6 +120,7 @@ export function AftercarePage() {
     },
     onError: e => message.error(e instanceof ApiError ? e.message : '提交申诉失败'),
   })
+
   const reviewMutation = useMutation({
     mutationFn: (values: { decision: 'approved' | 'rejected'; review_comment: string; reprocess_instructions?: string }) =>
       reviewAppeal(reviewing!.id, values),
@@ -60,6 +132,7 @@ export function AftercarePage() {
     },
     onError: e => message.error(e instanceof ApiError ? e.message : '审核提交失败'),
   })
+
   const callMutation = useMutation({
     mutationFn: (values: { contact_result: string; satisfaction?: string; outcome: string; notes: string }) =>
       recordPhoneFollowUp(calling!, values),
@@ -72,158 +145,597 @@ export function AftercarePage() {
     onError: e => message.error(e instanceof ApiError ? e.message : '回访记录保存失败'),
   })
 
+  const allAppeals = appeals.data?.items ?? []
+  const allTasks = tasks.data?.items ?? []
+
+  const counts = useMemo(() => {
+    const submitted = allAppeals.filter(a => a.status === 'submitted').length
+    const reprocessing = allAppeals.filter(a => a.status === 'reprocessing' || a.status === 'approved').length
+    const completed = allAppeals.filter(a => a.status === 'completed').length
+    const rejected = allAppeals.filter(a => a.status === 'rejected').length
+    const pendingFollowUps = allTasks.filter(t => t.status === 'pending' || t.status === 'in_progress').length
+    return {
+      totalAppeals: allAppeals.length,
+      submitted,
+      reprocessing,
+      finished: completed + rejected,
+      completed,
+      rejected,
+      pendingFollowUps,
+    }
+  }, [allAppeals, allTasks])
+
   const visibleAppeals = useMemo(() => {
-    const items = appeals.data?.items || []
-    if (appealStatus === 'all') return items
-    return items.filter(item => item.status === appealStatus)
-  }, [appeals.data?.items, appealStatus])
+    if (appealStatus === 'all') return allAppeals
+    if (appealStatus === 'finished') return allAppeals.filter(item => item.status === 'completed' || item.status === 'rejected')
+    if (appealStatus === 'reprocessing') return allAppeals.filter(item => item.status === 'reprocessing' || item.status === 'approved')
+    return allAppeals.filter(item => item.status === appealStatus)
+  }, [allAppeals, appealStatus])
+
+  useEffect(() => {
+    if (!visibleAppeals.length) {
+      setSelectedAppealId(null)
+      return
+    }
+    if (!selectedAppealId || !visibleAppeals.some(a => a.id === selectedAppealId)) {
+      setSelectedAppealId(visibleAppeals[0].id)
+    }
+  }, [visibleAppeals, selectedAppealId])
+
+  const selectedAppeal = useMemo(
+    () => visibleAppeals.find(a => a.id === selectedAppealId) ?? visibleAppeals[0] ?? null,
+    [visibleAppeals, selectedAppealId],
+  )
+
+  const segmentedValue = appealStatus === 'finished' ? 'all' : appealStatus
+
+  const kpiCards = canCall
+    ? [
+        {
+          key: 'followups',
+          label: '待回访任务',
+          value: counts.pendingFollowUps,
+          tone: 'warn' as const,
+          active: false,
+          onClick: () => document.getElementById('follow-up-heading')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+        },
+        {
+          key: 'submitted',
+          label: '申诉待审核',
+          value: counts.submitted,
+          tone: 'warn' as const,
+          active: appealStatus === 'submitted',
+          onClick: () => setAppealStatus('submitted'),
+        },
+        {
+          key: 'reprocessing',
+          label: '重新办理中',
+          value: counts.reprocessing,
+          tone: 'flow' as const,
+          active: appealStatus === 'reprocessing',
+          onClick: () => setAppealStatus('reprocessing'),
+        },
+        {
+          key: 'all',
+          label: '全部申诉',
+          value: counts.totalAppeals,
+          tone: 'ink' as const,
+          active: appealStatus === 'all',
+          onClick: () => setAppealStatus('all'),
+        },
+      ]
+    : [
+        {
+          key: 'all',
+          label: '全部申诉',
+          value: counts.totalAppeals,
+          tone: 'ink' as const,
+          active: appealStatus === 'all',
+          onClick: () => setAppealStatus('all'),
+        },
+        {
+          key: 'submitted',
+          label: '待审核',
+          value: counts.submitted,
+          tone: 'warn' as const,
+          active: appealStatus === 'submitted',
+          onClick: () => setAppealStatus('submitted'),
+        },
+        {
+          key: 'reprocessing',
+          label: '重新办理中',
+          value: counts.reprocessing,
+          tone: 'flow' as const,
+          active: appealStatus === 'reprocessing',
+          onClick: () => setAppealStatus('reprocessing'),
+        },
+        {
+          key: 'finished',
+          label: '已办结与驳回',
+          value: counts.finished,
+          tone: 'ok' as const,
+          active: appealStatus === 'finished',
+          onClick: () => setAppealStatus('finished'),
+        },
+      ]
 
   return (
-    <div>
+    <div className="aftercare-page">
       <PageHeader
-        eyebrow="FOLLOW-UP & APPEAL"
         title="回访与申诉"
         description={user?.role === 'citizen' ? '提交正式申诉并跟踪审核、重新办理和处理结果。' : '跟踪回访任务、申诉审核与重新办理闭环。'}
-        extra={user?.role === 'citizen' ? <Button type="primary" icon={<FileProtectOutlined />} onClick={() => setAppealOpen(true)}>提交申诉</Button> : undefined}
+        extra={
+          user?.role === 'citizen' ? (
+            <Button type="primary" icon={<FileProtectOutlined />} onClick={() => setAppealOpen(true)}>
+              提交申诉
+            </Button>
+          ) : undefined
+        }
       />
-      <section className="aftercare-summary" aria-label="业务规则摘要">
-        <Card className="surface"><Statistic title="申诉次数上限" value={2} suffix="次/工单" prefix={<SafetyCertificateOutlined />} /></Card>
-        <Card className="surface"><Statistic title="申诉期限" value={15} suffix="天" prefix={<FileProtectOutlined />} /></Card>
-        <Card className="surface"><Statistic title="自动回访时限" value={48} suffix="小时" prefix={<CustomerServiceOutlined />} /></Card>
+
+      <section className="aftercare-kpi-strip" aria-label="实时状态统计">
+        {kpiCards.map(card => (
+          <button
+            key={card.key}
+            type="button"
+            className={`surface aftercare-kpi-card tone-${card.tone}${card.active ? ' is-active' : ''}`}
+            aria-pressed={card.active}
+            onClick={card.onClick}
+          >
+            <span className="aftercare-kpi-label">{card.label}</span>
+            <strong className="aftercare-kpi-value">{card.value}</strong>
+          </button>
+        ))}
       </section>
-      <Alert className="aftercare-rule" showIcon type="info" message="状态规则" description="处理完成后自动进入回访；申诉审核通过即进入重新办理，重新出具结果后申诉完成。同一工单只能存在一个处理中申诉。" />
+
+      <div className="aftercare-rule-bar" role="note" aria-label="业务规则提示">
+        <InfoCircleOutlined aria-hidden="true" />
+        <span>2 次/工单 · 办结后 15 天申诉期限 · 48 小时自动回访 · 同工单限 1 个处理中申诉</span>
+      </div>
 
       {canCall && (
-        <section aria-labelledby="follow-up-heading">
-          <div className="section-heading">
+        <section className="aftercare-section" aria-labelledby="follow-up-heading">
+          <div className="aftercare-section-head">
             <div>
-              <Typography.Title id="follow-up-heading" level={3}>自动回访任务</Typography.Title>
-              <Typography.Text type="secondary">坐席记录电话触达；确认满意可直接办结，未接通则保留继续回访。</Typography.Text>
+              <h2 id="follow-up-heading" className="aftercare-section-title">自动回访任务</h2>
+              <p className="aftercare-section-desc">坐席记录电话触达；确认满意可直接办结，未接通则保留继续回访。</p>
             </div>
-            <Tag icon={<PhoneOutlined />}>{tasks.data?.total || 0} 个任务</Tag>
+            <span className="aftercare-count-pill">
+              <PhoneOutlined aria-hidden="true" />
+              <span>{tasks.data?.total || 0} 个任务</span>
+            </span>
           </div>
+
           {tasks.isError ? (
             <ErrorState error={tasks.error} retry={() => { void tasks.refetch() }} />
-          ) : (
+          ) : tasks.isLoading ? (
+            <div className="surface aftercare-loading"><Spin /></div>
+          ) : allTasks.length ? (
             <div className="follow-up-grid">
-              {tasks.isLoading ? (
-                <Card className="surface" loading />
-              ) : tasks.data?.items.length ? (
-                tasks.data.items.map(task => (
-                  <Card
-                    key={task.id}
-                    className={`surface follow-up-card status-${task.status}`}
-                    title={
-                      <Space wrap>
-                        <Link to={`/${prefix}/tickets/${task.ticket_id}`}>{task.ticket_id}</Link>
-                        <Tag color={task.status === 'pending' ? 'gold' : task.status === 'in_progress' ? 'blue' : 'default'}>{taskLabels[task.status]}</Tag>
-                      </Space>
-                    }
-                    extra={<Typography.Text type="secondary">第 {task.handling_round} 轮</Typography.Text>}
-                  >
-                    <Descriptions size="small" column={1} items={[
-                      { key: 'due', label: '最迟回访', children: dayjs(task.due_at).format('YYYY-MM-DD HH:mm') },
-                      { key: 'records', label: '已记录', children: `${task.records.length} 次` },
-                    ]} />
+              {allTasks.map(task => {
+                const isClosed = task.status === 'completed' || task.status === 'cancelled'
+                const isOverdue = !isClosed && dayjs(task.due_at).isBefore(dayjs())
+                const tone = taskTones[task.status] || 'muted'
+                return (
+                  <article key={task.id} className={`surface follow-up-card status-${task.status}`}>
+                    <div className="follow-up-card-head">
+                      <div className="follow-up-card-id">
+                        <Link className="follow-up-ticket-link" to={`/${prefix}/tickets/${task.ticket_id}`}>
+                          {task.ticket_id}
+                        </Link>
+                        <span className="aftercare-round-chip">第 {task.handling_round} 轮</span>
+                      </div>
+                      <span className={`ce-status-pill aftercare-pill tone-${tone}`}>
+                        <span className="ce-status-dot" aria-hidden="true" />
+                        <span>{taskLabels[task.status] || task.status}</span>
+                      </span>
+                    </div>
+
+                    <div className="follow-up-meta-row">
+                      <span className={`follow-up-due${isOverdue ? ' is-overdue' : ''}`}>
+                        <ClockCircleOutlined aria-hidden="true" />
+                        <span>{isOverdue ? '已超期 · ' : '截止 '}{dayjs(task.due_at).format('MM-DD HH:mm')}</span>
+                      </span>
+                      <span className="follow-up-records-count">已记录 {task.records.length} 次</span>
+                    </div>
+
                     {task.records.length > 0 && (
                       <Timeline
                         className="follow-up-history"
                         items={task.records.slice(0, 3).map(record => ({
-                          children: <><b>{contactLabels[record.contact_result]} · {outcomeLabels[record.outcome]}</b><br /><span>{record.notes}</span></>,
+                          children: (
+                            <div className="follow-up-record-item">
+                              <strong>{contactLabels[record.contact_result] || record.contact_result} · {outcomeLabels[record.outcome] || record.outcome}</strong>
+                              <p>{record.notes}</p>
+                            </div>
+                          ),
                         }))}
                       />
                     )}
-                    <Button block type={task.status === 'pending' ? 'primary' : 'default'} icon={<PhoneOutlined />} disabled={['completed', 'cancelled'].includes(task.status)} onClick={() => setCalling(task)}>
-                      记录电话回访
-                    </Button>
-                  </Card>
-                ))
-              ) : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<div><div>暂无回访任务</div><Typography.Text type="secondary" style={{ fontSize: 12 }}>工单“处理完成”（resolved）后会自动创建回访任务，48 小时内需联系市民</Typography.Text></div>} />
-              )}
+
+                    <div className="follow-up-card-foot">
+                      <Button
+                        block
+                        type={task.status === 'pending' ? 'primary' : 'default'}
+                        icon={<PhoneOutlined />}
+                        disabled={isClosed}
+                        onClick={() => setCalling(task)}
+                      >
+                        记录电话回访
+                      </Button>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+          ) : (
+            <div className="surface aftercare-empty">
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="暂无回访任务（工单处理完成后 48 小时内自动生成）"
+              />
             </div>
           )}
         </section>
       )}
 
-      <section aria-labelledby="appeal-heading">
-        <div className="section-heading">
+      <section className="aftercare-section" aria-labelledby="appeal-heading">
+        <div className="aftercare-section-head">
           <div>
-            <Typography.Title id="appeal-heading" level={3}>市民申诉</Typography.Title>
-            <Typography.Text type="secondary">全程保留申请、审核、重新办理与结果记录。</Typography.Text>
+            <h2 id="appeal-heading" className="aftercare-section-title">市民申诉</h2>
+            <p className="aftercare-section-desc">全程追踪申请、审核受理、重新办理与办结闭环。</p>
           </div>
-          <Space wrap>
-            <Select
-              id="appeal-status-filter"
-              aria-label="按申诉状态筛选"
-              size="small"
-              value={appealStatus}
-              style={{ width: 140 }}
-              onChange={setAppealStatus}
-              options={[
-                { value: 'all', label: '全部状态' },
-                ...Object.entries(appealLabels).map(([value, label]) => ({ value, label })),
-              ]}
-            />
-            <Tag icon={<RedoOutlined />}>{visibleAppeals.length} / {appeals.data?.total || 0} 条申诉</Tag>
-          </Space>
+          <span className="aftercare-count-pill">
+            <RedoOutlined aria-hidden="true" />
+            <span>{visibleAppeals.length} / {appeals.data?.total || 0} 条申诉</span>
+          </span>
         </div>
+
+        <div className="appeal-toolbar surface">
+          <Segmented
+            name="appeal-status-segmented"
+            aria-label="按申诉状态筛选"
+            value={segmentedValue}
+            options={[
+              { label: '全部', value: 'all' },
+              { label: '待审核', value: 'submitted' },
+              { label: '重新办理中', value: 'reprocessing' },
+              { label: '申诉处理完成', value: 'completed' },
+              { label: '已驳回', value: 'rejected' },
+            ]}
+            onChange={v => setAppealStatus(v as AppealFilter)}
+          />
+          {appealStatus === 'finished' && (
+            <button type="button" className="appeal-filter-reset" onClick={() => setAppealStatus('all')}>
+              当前筛选：已办结与驳回 ×
+            </button>
+          )}
+        </div>
+
         {appeals.isError ? (
           <ErrorState error={appeals.error} retry={() => { void appeals.refetch() }} />
         ) : (
-          <List
-            className="surface appeal-list"
-            loading={appeals.isLoading}
-            dataSource={visibleAppeals}
-            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<div><div>暂无申诉记录</div><Typography.Text type="secondary" style={{ fontSize: 12 }}>市民对处理结果不满意时，可在处理完成或办结后 15 天内提交申诉，同一工单最多 2 次</Typography.Text></div>} /> }}
-            renderItem={item => (
-              <List.Item actions={canReview && item.status === 'submitted' ? [<Button key="review" type="primary" onClick={() => setReviewing(item)}>审核申诉</Button>] : []}>
-                <List.Item.Meta
-                  avatar={<div className="appeal-sequence">{item.sequence}</div>}
-                  title={
-                    <Space wrap>
-                      <Typography.Text strong>{item.appeal_no}</Typography.Text>
-                      <Tag color={appealColors[item.status]}>{appealLabels[item.status]}</Tag>
-                      <Link to={`/${prefix}/tickets/${item.ticket_id}`}>{item.ticket_id}</Link>
-                    </Space>
-                  }
-                  description={
-                    <div className="appeal-copy">
-                      <p><b>申诉理由：</b>{item.reason}</p>
-                      <p><b>期望处理：</b>{item.desired_resolution}</p>
-                      {item.review_comment && <p><b>审核意见：</b>{item.review_comment}</p>}
-                      {item.result_summary && <p className="appeal-result"><b>申诉结果：</b>{item.result_summary}</p>}
-                      <Typography.Text type="secondary">提交于 {dayjs(item.created_at).format('YYYY-MM-DD HH:mm')}</Typography.Text>
+          <div className="appeal-split-layout">
+            <div className="appeal-feed surface">
+              {appeals.isLoading ? (
+                <div className="aftercare-loading"><Spin /></div>
+              ) : visibleAppeals.length === 0 ? (
+                <div className="aftercare-empty">
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={appealStatus === 'all' ? '暂无申诉记录' : '当前状态下暂无申诉案件'}
+                  />
+                </div>
+              ) : (
+                <div role="listbox" aria-label="申诉案件列表" className="appeal-listbox">
+                  {visibleAppeals.map(item => {
+                    const isSelected = selectedAppeal?.id === item.id
+                    const tone = appealTones[item.status] || 'flow'
+                    return (
+                      <div
+                        key={item.id}
+                        role="option"
+                        tabIndex={0}
+                        aria-selected={isSelected}
+                        className={`appeal-row${isSelected ? ' is-selected' : ''}`}
+                        onClick={() => setSelectedAppealId(item.id)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            setSelectedAppealId(item.id)
+                          }
+                        }}
+                      >
+                        <div className="appeal-row-top">
+                          <div className="appeal-row-id-wrap">
+                            <span className="appeal-row-no">{item.appeal_no}</span>
+                            <span className="aftercare-round-chip">第 {item.sequence} 次</span>
+                          </div>
+                          <span className={`ce-status-pill aftercare-pill tone-${tone}`}>
+                            <span className="ce-status-dot" aria-hidden="true" />
+                            <span>{appealLabels[item.status] || item.status}</span>
+                          </span>
+                        </div>
+                        <p className="appeal-row-preview">{item.reason}</p>
+                        <div className="appeal-row-foot">
+                          <span className="appeal-row-ticket">{item.ticket_id}</span>
+                          <time className="appeal-row-time" dateTime={item.created_at}>
+                            {dayjs(item.created_at).format('YYYY-MM-DD')}
+                          </time>
+                        </div>
+
+                        <div className="appeal-row-mobile-extra">
+                          {item.result_summary && (
+                            <div className="appeal-mobile-result">结果：{item.result_summary}</div>
+                          )}
+                          <div className="appeal-row-mobile-actions">
+                            <Link
+                              className="workspace-action-link"
+                              to={`/${prefix}/tickets/${item.ticket_id}`}
+                              onClick={e => e.stopPropagation()}
+                            >
+                              查看工单
+                            </Link>
+                            {canReview && item.status === 'submitted' && (
+                              <Button
+                                size="small"
+                                type="primary"
+                                onClick={e => {
+                                  e.stopPropagation()
+                                  setReviewing(item)
+                                }}
+                              >
+                                审核申诉
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            <aside className="appeal-detail surface" aria-label="申诉案件详情">
+                {selectedAppeal ? (
+                  <>
+                    <div className="appeal-detail-head">
+                      <div className="appeal-detail-id-block">
+                        <div className="appeal-detail-title-row">
+                          <h3 className="appeal-detail-no">{selectedAppeal.appeal_no}</h3>
+                          <span className="aftercare-round-chip">第 {selectedAppeal.sequence} 次申诉</span>
+                          <span className={`ce-status-pill aftercare-pill tone-${appealTones[selectedAppeal.status] || 'flow'}`}>
+                            <span className="ce-status-dot" aria-hidden="true" />
+                            <span>{appealLabels[selectedAppeal.status] || selectedAppeal.status}</span>
+                          </span>
+                        </div>
+                        <div className="appeal-detail-sub">
+                          <span>关联工单：<code>{selectedAppeal.ticket_id}</code></span>
+                          <span>提交于 {dayjs(selectedAppeal.created_at).format('YYYY-MM-DD HH:mm')}</span>
+                        </div>
+                      </div>
+                      <Space wrap>
+                        <Link to={`/${prefix}/tickets/${selectedAppeal.ticket_id}`}>
+                          <Button icon={<ArrowRightOutlined />} iconPlacement="end">
+                            前往关联工单
+                          </Button>
+                        </Link>
+                        {canReview && selectedAppeal.status === 'submitted' && (
+                          <Button type="primary" onClick={() => setReviewing(selectedAppeal)}>
+                            审核申诉
+                          </Button>
+                        )}
+                      </Space>
                     </div>
-                  }
-                />
-              </List.Item>
-            )}
-          />
+
+                    <ol className="appeal-stepper" aria-label="申诉办理进度">
+                      {STEP_LABELS.map((label, idx) => {
+                        const state = getStepState(selectedAppeal.status, idx)
+                        const displayLabel = selectedAppeal.status === 'rejected' && idx === 1 ? '审核驳回' : label
+                        return (
+                          <li key={label} className={`appeal-step is-${state}`}>
+                            <span className="appeal-step-node" aria-hidden="true">
+                              {state === 'done' ? (
+                                <CheckCircleFilled />
+                              ) : state === 'error' ? (
+                                <CloseCircleFilled />
+                              ) : (
+                                <span>{idx + 1}</span>
+                              )}
+                            </span>
+                            <span className="appeal-step-label">{displayLabel}</span>
+                          </li>
+                        )
+                      })}
+                    </ol>
+
+                    <div className="appeal-detail-sections">
+                      <div className="appeal-info-block">
+                        <div className="appeal-info-label">申诉理由</div>
+                        <p className="appeal-info-text">{selectedAppeal.reason}</p>
+                      </div>
+
+                      <div className="appeal-info-block">
+                        <div className="appeal-info-label">期望处理</div>
+                        <p className="appeal-info-text">{selectedAppeal.desired_resolution}</p>
+                      </div>
+
+                      {selectedAppeal.review_comment && (
+                        <div className={`appeal-info-block is-review ${selectedAppeal.status === 'rejected' ? 'is-rejected' : 'is-approved'}`}>
+                          <div className="appeal-info-label">
+                            {selectedAppeal.status === 'rejected' ? '审核意见（已驳回）' : '审核意见（已通过）'}
+                          </div>
+                          <p className="appeal-info-text">{selectedAppeal.review_comment}</p>
+                        </div>
+                      )}
+
+                      {selectedAppeal.result_summary && (
+                        <div className="appeal-info-block is-result">
+                          <div className="appeal-info-label">重新办理结果</div>
+                          <p className="appeal-info-text">{selectedAppeal.result_summary}</p>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="appeal-detail-foot">
+                      <span>提交时间：{dayjs(selectedAppeal.created_at).format('YYYY-MM-DD HH:mm')}</span>
+                      <span>最后更新：{dayjs(selectedAppeal.updated_at).format('YYYY-MM-DD HH:mm')}</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="aftercare-empty">
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无选中的申诉案件" />
+                  </div>
+                )}
+            </aside>
+          </div>
         )}
       </section>
 
-      <Modal title="提交市民申诉" open={appealOpen} onCancel={() => setAppealOpen(false)} onOk={() => appealForm.submit()} okText="确认提交" confirmLoading={createMutation.isPending} width={560} destroyOnHidden>
+      <Modal
+        title="提交市民申诉"
+        open={appealOpen}
+        onCancel={() => setAppealOpen(false)}
+        onOk={() => appealForm.submit()}
+        okText="确认提交"
+        confirmLoading={createMutation.isPending}
+        width={560}
+        destroyOnHidden
+      >
         <Form form={appealForm} layout="vertical" onFinish={values => createMutation.mutate(values)}>
-          <Alert type="warning" showIcon message="同一工单最多申诉 2 次；请在处理完成或办结后 15 天内提交。" style={{ marginBottom: 14 }} />
-          <Form.Item name="ticket_id" label="工单编号" rules={[{ required: true, message: '请输入工单编号' }, { pattern: /^QT\d{16}$/, message: '请输入有效工单编号' }]}><Input placeholder="QT2026071400000001" /></Form.Item>
-          <Form.Item name="reason" label="申诉理由" rules={[{ required: true, min: 10, message: '请至少填写 10 个字' }]}><Input.TextArea rows={4} /></Form.Item>
-          <Form.Item name="desired_resolution" label="期望处理方式" rules={[{ required: true, min: 4, message: '请说明期望处理方式' }]}><Input.TextArea rows={3} /></Form.Item>
+          <Alert
+            type="warning"
+            showIcon
+            title="同一工单最多申诉 2 次；请在处理完成或办结后 15 天内提交。"
+            style={{ marginBottom: 14 }}
+          />
+          <Form.Item
+            name="ticket_id"
+            label="工单编号"
+            rules={[
+              { required: true, message: '请输入工单编号' },
+              { pattern: /^QT\d{16}$/, message: '请输入有效工单编号' },
+            ]}
+          >
+            <Input placeholder="QT2026071400000001" />
+          </Form.Item>
+          <Form.Item
+            name="reason"
+            label="申诉理由"
+            rules={[{ required: true, min: 10, message: '请至少填写 10 个字' }]}
+          >
+            <Input.TextArea rows={4} />
+          </Form.Item>
+          <Form.Item
+            name="desired_resolution"
+            label="期望处理方式"
+            rules={[{ required: true, min: 4, message: '请说明期望处理方式' }]}
+          >
+            <Input.TextArea rows={3} />
+          </Form.Item>
         </Form>
       </Modal>
-      <Modal title="申诉审核" open={!!reviewing} onCancel={() => setReviewing(null)} onOk={() => reviewForm.submit()} okText="提交审核" confirmLoading={reviewMutation.isPending} width={560} destroyOnHidden>
-        <Form form={reviewForm} layout="vertical" initialValues={{ decision: 'approved' }} onFinish={values => reviewMutation.mutate(values)}>
-          <Form.Item name="decision" label="审核决定" rules={[{ required: true }]}><Radio.Group><Radio value="approved">审核通过并重新办理</Radio><Radio value="rejected">驳回申诉</Radio></Radio.Group></Form.Item>
-          <Form.Item name="review_comment" label="审核意见" rules={[{ required: true, min: 4, message: '请填写审核意见' }]}><Input.TextArea rows={3} /></Form.Item>
-          <Form.Item noStyle shouldUpdate={(a, b) => a.decision !== b.decision}>{({ getFieldValue }) => getFieldValue('decision') === 'approved' ? <Form.Item name="reprocess_instructions" label="重新办理要求" rules={[{ required: true, min: 4, message: '请填写重新办理要求' }]}><Input.TextArea rows={3} /></Form.Item> : null}</Form.Item>
+
+      <Modal
+        title="申诉审核"
+        open={!!reviewing}
+        onCancel={() => setReviewing(null)}
+        onOk={() => reviewForm.submit()}
+        okText="提交审核"
+        confirmLoading={reviewMutation.isPending}
+        width={560}
+        destroyOnHidden
+      >
+        <Form
+          form={reviewForm}
+          layout="vertical"
+          initialValues={{ decision: 'approved' }}
+          onFinish={values => reviewMutation.mutate(values)}
+        >
+          <Form.Item name="decision" label="审核决定" rules={[{ required: true }]}>
+            <Radio.Group>
+              <Radio value="approved">审核通过并重新办理</Radio>
+              <Radio value="rejected">驳回申诉</Radio>
+            </Radio.Group>
+          </Form.Item>
+          <Form.Item
+            name="review_comment"
+            label="审核意见"
+            rules={[{ required: true, min: 4, message: '请填写审核意见' }]}
+          >
+            <Input.TextArea rows={3} />
+          </Form.Item>
+          <Form.Item noStyle shouldUpdate={(a, b) => a.decision !== b.decision}>
+            {({ getFieldValue }) =>
+              getFieldValue('decision') === 'approved' ? (
+                <Form.Item
+                  name="reprocess_instructions"
+                  label="重新办理要求"
+                  rules={[{ required: true, min: 4, message: '请填写重新办理要求' }]}
+                >
+                  <Input.TextArea rows={3} />
+                </Form.Item>
+              ) : null
+            }
+          </Form.Item>
         </Form>
       </Modal>
-      <Modal title="记录电话回访" open={!!calling} onCancel={() => setCalling(null)} onOk={() => callForm.submit()} okText="保存记录" confirmLoading={callMutation.isPending} width={560} destroyOnHidden>
-        <Form form={callForm} layout="vertical" initialValues={{ contact_result: 'reached', outcome: 'confirmed', satisfaction: 'satisfied' }} onFinish={values => callMutation.mutate(values)}>
-          <Form.Item name="contact_result" label="联系结果" rules={[{ required: true }]}><Select options={[{ value: 'reached', label: '已接通' }, { value: 'no_answer', label: '无人接听' }, { value: 'wrong_number', label: '号码有误' }]} /></Form.Item>
-          <Form.Item name="satisfaction" label="满意度"><Select allowClear options={[{ value: 'satisfied', label: '满意' }, { value: 'mostly_satisfied', label: '基本满意' }, { value: 'dissatisfied', label: '不满意' }]} /></Form.Item>
-          <Form.Item name="outcome" label="回访结论" rules={[{ required: true }]}><Select options={[{ value: 'confirmed', label: '确认结果并办结' }, { value: 'needs_followup', label: '需要继续回访' }, { value: 'appeal_requested', label: '市民表示将申诉' }]} /></Form.Item>
-          <Form.Item name="notes" label="回访记录" rules={[{ required: true, min: 4, message: '请填写完整回访记录' }]}><Input.TextArea rows={4} /></Form.Item>
+
+      <Modal
+        title="记录电话回访"
+        open={!!calling}
+        onCancel={() => setCalling(null)}
+        onOk={() => callForm.submit()}
+        okText="保存记录"
+        confirmLoading={callMutation.isPending}
+        width={560}
+        destroyOnHidden
+      >
+        <Form
+          form={callForm}
+          layout="vertical"
+          initialValues={{ contact_result: 'reached', outcome: 'confirmed', satisfaction: 'satisfied' }}
+          onFinish={values => callMutation.mutate(values)}
+        >
+          <Form.Item name="contact_result" label="联系结果" rules={[{ required: true }]}>
+            <Select
+              id="call-contact-result"
+              options={[
+                { value: 'reached', label: '已接通' },
+                { value: 'no_answer', label: '无人接听' },
+                { value: 'wrong_number', label: '号码有误' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="satisfaction" label="满意度">
+            <Select
+              id="call-satisfaction"
+              allowClear
+              options={[
+                { value: 'satisfied', label: '满意' },
+                { value: 'mostly_satisfied', label: '基本满意' },
+                { value: 'dissatisfied', label: '不满意' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="outcome" label="回访结论" rules={[{ required: true }]}>
+            <Select
+              id="call-outcome"
+              options={[
+                { value: 'confirmed', label: '确认结果并办结' },
+                { value: 'needs_followup', label: '需要继续回访' },
+                { value: 'appeal_requested', label: '市民表示将申诉' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item
+            name="notes"
+            label="回访记录"
+            rules={[{ required: true, min: 4, message: '请填写完整回访记录' }]}
+          >
+            <Input.TextArea rows={4} />
+          </Form.Item>
         </Form>
       </Modal>
     </div>

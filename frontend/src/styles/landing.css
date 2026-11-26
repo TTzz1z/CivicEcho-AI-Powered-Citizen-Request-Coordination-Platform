@@ -66,6 +66,75 @@
   gap: 8px;
 }
 
+.ce-landing-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 15px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-size: 13.5px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: all 0.14s ease;
+  white-space: nowrap;
+}
+
+.ce-landing-btn-text {
+  color: var(--ce-ink);
+  background: transparent;
+}
+
+.ce-landing-btn-text:hover {
+  background: var(--ce-muted-bg);
+  color: var(--ce-ink);
+}
+
+.ce-landing-btn-default {
+  color: var(--ce-ink);
+  background: #ffffff;
+  border-color: #e2e4e9;
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.03);
+}
+
+.ce-landing-btn-default:hover {
+  border-color: #09090b;
+  color: #09090b;
+  background: #fafafb;
+}
+
+.ce-landing-btn-primary {
+  color: #ffffff;
+  background: #09090b;
+  border-color: #09090b;
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.14);
+}
+
+.ce-landing-btn-primary:hover {
+  color: #ffffff;
+  background: #27272a;
+  border-color: #27272a;
+}
+
+.ce-landing-btn-lg {
+  height: 40px;
+  padding-inline: 20px;
+}
+
+.ce-landing-btn:focus-visible {
+  outline: 2px solid var(--ce-focus);
+  outline-offset: 2px;
+}
+
+.ce-prod-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
 .ce-landing-hero {
   position: relative;
   max-width: 1140px;
@@ -673,7 +742,8 @@
 
 @media (max-width: 760px) {
   .ce-showcase-body,
-  .ce-bento-grid {
+  .ce-bento-grid,
+  .ce-prod-grid {
     grid-template-columns: 1fr;
   }
   .ce-showcase-right {

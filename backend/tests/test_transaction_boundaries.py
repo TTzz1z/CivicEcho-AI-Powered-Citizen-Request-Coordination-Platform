@@ -367,7 +367,6 @@ def test_review_resolve_and_appeal_audit_same_transaction(actors, monkeypatch):
         citizen = _load_user(db, actors["users"]["citizen"])
         agent = _load_user(db, actors["users"]["agent"])
         staff = _load_user(db, actors["users"]["department_staff"])
-        admin = _load_user(db, actors["users"]["admin"])
         ticket_service, work_orders, aftercare, audit = _services(db)
         ticket = _create_ticket(ticket_service, citizen)
         accepted = ticket_service.accept(ticket.ticket_id, ticket.version, "受理", _principal(agent))

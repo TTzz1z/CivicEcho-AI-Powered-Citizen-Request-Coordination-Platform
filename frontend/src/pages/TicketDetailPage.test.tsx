@@ -1,24 +1,27 @@
-import { screen } from '@testing-library/react'
+import { act, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { listAttachments } from '../api/attachments'
 import { ApiError } from '../api/client'
 import { getTicket } from '../api/tickets'
 import { renderApp } from '../test/render'
 import type { TicketDetail } from '../types'
 import { closureTypeLabel } from '../utils/closureType'
-import { allowedActions, TicketDetailPage } from './TicketDetailPage'
+import { allowedActions, TicketDetailPage, ticketSourceLabel } from './TicketDetailPage'
+
+const authState = vi.hoisted(() => ({
+  user: {
+    id: 12,
+    username: 'agent_local',
+    display_name: '演示坐席',
+    role: 'agent' as 'agent' | 'citizen' | 'department_staff' | 'admin',
+    is_active: true,
+  },
+}))
 
 vi.mock('../auth/AuthContext', () => ({
-  useAuth: () => ({
-    user: {
-      id: 12,
-      username: 'agent_local',
-      display_name: '演示坐席',
-      role: 'agent' as const,
-      is_active: true,
-    },
-  }),
+  useAuth: () => ({ user: authState.user }),
 }))
 
 vi.mock('../api/tickets', () => ({
@@ -46,6 +49,11 @@ vi.mock('../api/admin', () => ({
   listDepartments: vi.fn().mockResolvedValue([]),
   listUsers: vi.fn().mockResolvedValue({ items: [], page: 1, page_size: 20, total: 0 }),
   listDepartmentStaff: vi.fn().mockResolvedValue([]),
+}))
+
+vi.mock('../api/attachments', () => ({
+  attachmentKeys: { ticket: (id: string) => ['attachments', id] },
+  listAttachments: vi.fn(),
 }))
 
 vi.mock('../components/AttachmentPanel', () => ({
@@ -152,27 +160,90 @@ describe('ticket permissions and conflict', () => {
   })
 })
 
-describe('ticket closure_type display', () => {
+describe('ticket closure_type and source display', () => {
   it('shows citizen / phone / admin closure without unknown fallback', () => {
     expect(closureTypeLabel('citizen_confirmed')).toBe('市民确认')
     expect(closureTypeLabel('phone_confirmed')).toBe('电话回访确认')
     expect(closureTypeLabel('admin_override')).toBe('管理员代办结')
   })
+
+  it('maps English ticket source values to standardized Chinese labels', () => {
+    expect(ticketSourceLabel('web')).toBe('网页提交')
+    expect(ticketSourceLabel('orchestrator-chat-draft')).toBe('智能对话建单')
+    expect(ticketSourceLabel('web-pre-review')).toBe('智能预审提交')
+    expect(ticketSourceLabel('chat')).toBe('在线对话建单')
+    expect(ticketSourceLabel('web_chat')).toBe('在线对话建单')
+    expect(ticketSourceLabel('phone')).toBe('热线登记')
+    expect(ticketSourceLabel('api')).toBe('接口接入')
+    expect(ticketSourceLabel('custom_partner')).toBe('custom_partner')
+  })
 })
 
 describe('TicketDetailPage print layout', () => {
   beforeEach(() => {
+    authState.user = {
+      id: 12,
+      username: 'agent_local',
+      display_name: '演示坐席',
+      role: 'agent',
+      is_active: true,
+    }
     vi.clearAllMocks()
     mockedGetTicket.mockResolvedValue(sampleTicket)
+    vi.mocked(listAttachments).mockResolvedValue({
+      items: [
+        {
+          id: 'att-pub',
+          ticket_id: 'T-2026-1125-001',
+          uploader_role: 'department_staff',
+          attachment_type: 'processing_proof',
+          visibility: 'public',
+          original_filename: '路灯修复验收单.pdf',
+          content_type: 'application/pdf',
+          size_bytes: 2048,
+          sha256: 'abc',
+          scan_status: 'clean',
+          created_at: '2026-11-25T10:00:00Z',
+        },
+        {
+          id: 'att-int',
+          ticket_id: 'T-2026-1125-001',
+          uploader_role: 'department_staff',
+          attachment_type: 'official_document',
+          visibility: 'internal',
+          original_filename: '内部排查记录.pdf',
+          content_type: 'application/pdf',
+          size_bytes: 1024,
+          sha256: 'def',
+          scan_status: 'clean',
+          created_at: '2026-11-25T10:00:00Z',
+        },
+      ],
+      total: 2,
+    })
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  it('renders print button and invokes window.print() while keeping summary, timeline, work orders, and public reply visible', async () => {
+  it('renders print header without aria-hidden, public attachment list, signature footer, and expands all rounds on beforeprint', async () => {
     const user = userEvent.setup()
     const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {})
+    mockedGetTicket.mockResolvedValue({
+      ...sampleTicket,
+      handling_round: 2,
+      history: [
+        ...sampleTicket.history,
+        {
+          operation_type: 'approve_appeal',
+          content: '管理员批准申诉，启动第 2 轮重办',
+          previous_status: 'resolved',
+          current_status: 'processing',
+          created_at: '2026-11-26T08:00:00Z',
+        },
+      ],
+    })
 
     const { container } = renderApp(
       <MemoryRouter initialEntries={['/agent/tickets/T-2026-1125-001']}>
@@ -188,15 +259,67 @@ describe('TicketDetailPage print layout', () => {
 
     const printHeader = container.querySelector('.ticket-print-header')
     expect(printHeader).toBeInTheDocument()
+    expect(printHeader).not.toHaveAttribute('aria-hidden', 'true')
     expect(printHeader).toHaveTextContent('工单编号：T-2026-1125-001')
 
-    expect(screen.getByText('建设路与青年路交叉口路灯连续三晚未亮，影响行人夜间通行安全。')).toBeInTheDocument()
-    expect(screen.getByText('您好，建设路与青年路交叉口路灯供电故障已于昨晚修复并恢复正常照明。')).toBeInTheDocument()
-    expect(screen.getByText('坐席复核通过并向市民公开答复')).toBeInTheDocument()
-    expect(screen.getByText('防水接线盒已更换')).toBeInTheDocument()
-    expect(container.querySelector('.ant-collapse.print-hide')).toBeInTheDocument()
+    expect(await screen.findByText('路灯修复验收单.pdf')).toBeInTheDocument()
+    expect(screen.queryByText('内部排查记录.pdf')).not.toBeInTheDocument()
+    expect(container.querySelector('.ticket-print-footer')).toHaveTextContent('归档编号：T-2026-1125-001 · v4')
 
+    const detailsList = container.querySelectorAll('.ticket-lifecycle details')
+    expect(detailsList).toHaveLength(2)
+    expect(detailsList[0]).toHaveAttribute('open')
+    expect(detailsList[1]).not.toHaveAttribute('open')
+
+    act(() => {
+      window.dispatchEvent(new Event('beforeprint'))
+    })
+    expect(detailsList[0]).toHaveAttribute('open')
+    expect(detailsList[1]).toHaveAttribute('open')
+
+    expect(container.querySelector('.ant-collapse.print-hide')).toBeInTheDocument()
+    expect(screen.getByText('在线对话建单')).toBeInTheDocument()
+    expect(screen.getByText('WO-2026-001')).toBeInTheDocument()
+    expect(screen.getByText('审计记录（办理轨迹）')).toBeInTheDocument()
     await user.click(printBtn)
     expect(printSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('deduplicates top focus bar and hides empty audit panel and internal work_order_no for citizens', async () => {
+    authState.user = {
+      id: 99,
+      username: 'citizen_demo',
+      display_name: '林市民',
+      role: 'citizen',
+      is_active: true,
+    }
+    mockedGetTicket.mockResolvedValue({
+      ...sampleTicket,
+      source: 'orchestrator-chat-draft',
+    })
+
+    renderApp(
+      <MemoryRouter initialEntries={['/citizen/tickets/T-2026-1125-001']}>
+        <Routes>
+          <Route path="/citizen/tickets/:ticketId" element={<TicketDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const focusBar = await screen.findByTestId('ticket-focus-bar')
+    expect(focusBar).toHaveTextContent('已完成路口主电缆接头检修并恢复照明')
+    expect(focusBar).toHaveTextContent('确认结果并评价')
+    // Top focus bar does not duplicate sidebar metadata labels
+    expect(focusBar).not.toHaveTextContent('承办坐席/人员')
+    expect(focusBar).not.toHaveTextContent('SLA')
+
+    // Source mapped to Chinese
+    expect(screen.getByText('智能对话建单')).toBeInTheDocument()
+    expect(screen.queryByText('orchestrator-chat-draft')).not.toBeInTheDocument()
+
+    // Citizen view hides empty audit placeholder and internal work order code
+    expect(screen.queryByText('审计记录（办理轨迹）')).not.toBeInTheDocument()
+    expect(screen.queryByText('WO-2026-001')).not.toBeInTheDocument()
+    expect(screen.getByText('附件材料')).toBeInTheDocument()
   })
 })

@@ -1,8 +1,7 @@
 import { useMemo, useState } from 'react'
-import { Button, Card, Col, Collapse, Descriptions, Drawer, Empty, Grid, Input, Row, Select, Statistic, Table, Tabs, Tag, Typography, type TableProps } from 'antd'
+import { Button, Card, Col, Collapse, Descriptions, Drawer, Empty, Grid, Input, Row, Select, Table, Tabs, Tag, Typography, type TableProps } from 'antd'
 import {
-  ApiOutlined, CheckCircleOutlined, ClockCircleOutlined, DollarOutlined,
-  FireOutlined, SafetyOutlined, StopOutlined, ThunderboltOutlined,
+  ApiOutlined, ClockCircleOutlined, DollarOutlined, SafetyOutlined, ThunderboltOutlined,
 } from '@ant-design/icons'
 import { useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
@@ -13,6 +12,7 @@ import { ErrorState } from '../components/ErrorState'
 import { PageHeader } from '../components/PageHeader'
 import { WorkspaceLoading } from '../components/WorkspaceState'
 import { WorkspaceTableRegion } from '../components/WorkspaceTableRegion'
+import '../styles/ai-workbench-polish.css'
 
 const ROUTE_LABELS: Record<string, string> = {
   policy_rag: '政策咨询', service_guide: '办事指南', ticket_intake: '投诉/报修',
@@ -57,9 +57,36 @@ const PROVIDER_LABELS: Record<string, string> = {
   silicon_flow: 'SiliconFlow',
   openai: 'OpenAI',
   volcengine: '火山引擎',
-  rules: '规则',
-  fallback: '降级伪向量',
+  rules: '规则引擎',
+  fallback: '本地降级',
   unknown: '未知',
+}
+const DEGRADE_REASON_LABELS: Record<string, string> = {
+  budget_exceeded: '超出预算上限',
+  rate_limited: '触发频次限流',
+  timeout: '模型响应超时',
+  provider_error: '模型服务异常',
+  no_api_key: '未配置模型密钥',
+  fallback_rules: '规则层兜底',
+  disabled: '模型能力未开启',
+}
+
+export function formatLatencyMs(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms) || ms <= 0) return '0 ms'
+  if (ms < 1000) return `${Math.round(ms)} ms`
+  return `${(ms / 1000).toFixed(1)}s`
+}
+
+function formatCostRmb(cost: number | null | undefined): string {
+  const val = Number(cost ?? 0)
+  if (!Number.isFinite(val) || val <= 0) return '¥0.00'
+  if (val < 1) return `¥${val.toFixed(4)}`
+  return `¥${val.toFixed(2)}`
+}
+
+function formatCount(value: number | null | undefined): string {
+  const val = Number(value ?? 0)
+  return Number.isFinite(val) ? val.toLocaleString('zh-CN') : '0'
 }
 
 export function AdminAiUsagePage() {
@@ -71,11 +98,10 @@ export function AdminAiUsagePage() {
   })
 
   return (
-    <>
+    <div className="ai-usage-page">
       <PageHeader
-        eyebrow="AI USAGE & SAFETY"
         title="AI 用量与安全"
-        description="按时段查看模型调用、用量、限流与降级记录。"
+        description="按时段查看模型调用量、Token 消耗、预估费用、限流拦截与降级运行状态。"
         extra={
           <Select
             aria-label="用量统计时段"
@@ -106,7 +132,7 @@ export function AdminAiUsagePage() {
           ]}
         />
       )}
-    </>
+    </div>
   )
 }
 
@@ -116,54 +142,104 @@ function OverviewTab({ data, loading }: { data?: AiUsageStats; loading: boolean 
   if (loading && !data) return <Card className="surface"><WorkspaceLoading label="正在加载 AI 用量统计" /></Card>
   if (!data) return <Empty description="暂无数据" />
 
+  const degradedAndBlocked = data.degraded_count + data.out_of_scope_blocked_count
+  const hasError = data.failed_count > 0 || data.rate_limited_count > 0
+  const hasWarn = !hasError && (data.degraded_count > 0 || data.usage_unavailable_count > 0)
+  const healthDotTone = hasError ? 'tone-err' : hasWarn ? 'tone-warn' : 'tone-ok'
+
   return (
     <>
-      <Row gutter={[16, 16]}>
-        <Col xs={12} md={8} xl={6}>
-          <Card className="surface"><Statistic title="调用总次数" value={data.total_calls} prefix={<ApiOutlined />} /></Card>
-        </Col>
-        <Col xs={12} md={8} xl={6}>
-          <Card className="surface"><Statistic title="Token 消耗" value={data.total_tokens} prefix={<ThunderboltOutlined />} suffix={<small style={{ fontSize: 12 }}> 入 {data.total_input_tokens} / 出 {data.total_output_tokens}</small>} /></Card>
-        </Col>
-        <Col xs={12} md={8} xl={6}>
-          <Card className="surface"><Statistic title="估算成本 (RMB)" value={data.total_cost_rmb} precision={4} prefix={<DollarOutlined />} /></Card>
-        </Col>
-        <Col xs={12} md={8} xl={6}>
-          <Card className="surface"><Statistic title="平均耗时" value={data.avg_latency_ms} suffix="ms" prefix={<ClockCircleOutlined />} /></Card>
-        </Col>
-        <Col xs={12} md={8} xl={6}>
-          <Card className="surface"><Statistic title="缓存命中率" value={(data.cache_hit_rate * 100).toFixed(1)} suffix="%" prefix={<CheckCircleOutlined />} /></Card>
-        </Col>
-        <Col xs={12} md={8} xl={6}>
-          <Card className="surface"><Statistic title="无关问题拦截" value={data.out_of_scope_blocked_count} prefix={<SafetyOutlined />} valueStyle={{ color: '#7e67b4' }} /></Card>
-        </Col>
-        <Col xs={12} md={8} xl={6}>
-          <Card className="surface"><Statistic title="限流次数" value={data.rate_limited_count} prefix={<StopOutlined />} valueStyle={{ color: '#cf1322' }} /></Card>
-        </Col>
-        <Col xs={12} md={8} xl={6}>
-          <Card className="surface"><Statistic title="降级次数" value={data.degraded_count} prefix={<FireOutlined />} valueStyle={{ color: '#fa8c16' }} /></Card>
-        </Col>
-        <Col xs={12} md={8} xl={6}>
-          <Card className="surface"><Statistic title="模型失败次数" value={data.failed_count} prefix={<ClockCircleOutlined />} valueStyle={{ color: '#cf1322' }} /></Card>
-        </Col>
-        <Col xs={12} md={8} xl={6}>
-          <Card className="surface"><Statistic title="Token 缺失行数" value={data.usage_unavailable_count} prefix={<ThunderboltOutlined />} valueStyle={{ color: '#fa8c16' }} /></Card>
-        </Col>
-      </Row>
-      <Card title="按能力 (capability) 统计" className="surface" style={{ marginTop: 16 }} styles={{ body: { padding: 0 } }}>
+      <section className="ai-usage-metrics" aria-label="AI 核心用量指标">
+        <article className="ai-usage-metric">
+          <div className="ai-usage-metric-heading">
+            <span>总调用次数</span>
+            <ApiOutlined aria-hidden />
+          </div>
+          <div className="ai-usage-metric-value">{formatCount(data.total_calls)}</div>
+          <div className="ai-usage-metric-sub">缓存命中 {(data.cache_hit_rate * 100).toFixed(1)}%</div>
+        </article>
+
+        <article className="ai-usage-metric">
+          <div className="ai-usage-metric-heading">
+            <span>Token 消耗</span>
+            <ThunderboltOutlined aria-hidden />
+          </div>
+          <div className="ai-usage-metric-value">{formatCount(data.total_tokens)}</div>
+          <div className="ai-usage-metric-sub">
+            入 {formatCount(data.total_input_tokens)} / 出 {formatCount(data.total_output_tokens)}
+          </div>
+        </article>
+
+        <article className="ai-usage-metric">
+          <div className="ai-usage-metric-heading">
+            <span>预估费用</span>
+            <DollarOutlined aria-hidden />
+          </div>
+          <div className="ai-usage-metric-value">{formatCostRmb(data.total_cost_rmb)}</div>
+          <div className="ai-usage-metric-sub">按模型单价折算</div>
+        </article>
+
+        <article className="ai-usage-metric">
+          <div className="ai-usage-metric-heading">
+            <span>平均响应耗时</span>
+            <ClockCircleOutlined aria-hidden />
+          </div>
+          <div className="ai-usage-metric-value">{formatLatencyMs(data.avg_latency_ms)}</div>
+          <div className="ai-usage-metric-sub">全链路响应均值</div>
+        </article>
+
+        <article className={`ai-usage-metric${degradedAndBlocked > 0 ? ' is-warn' : ''}`}>
+          <div className="ai-usage-metric-heading">
+            <span>降级与拦截数</span>
+            <SafetyOutlined aria-hidden />
+          </div>
+          <div className="ai-usage-metric-value">{formatCount(degradedAndBlocked)}</div>
+          <div className="ai-usage-metric-sub">
+            降级 {data.degraded_count} · 拦截 {data.out_of_scope_blocked_count}
+          </div>
+        </article>
+      </section>
+
+      <section className="ai-usage-health-strip" aria-label="安全与成本健康摘要">
+        <span className="ai-usage-health-title">
+          <span className={`ce-status-dot ${healthDotTone}`} aria-hidden="true" />
+          安全与成本健康摘要
+        </span>
+        <div className="ai-usage-health-items">
+          <span className="ai-usage-health-item">
+            <span>缓存命中率</span>
+            <strong>{(data.cache_hit_rate * 100).toFixed(1)}%</strong>
+          </span>
+          <span className={`ai-usage-health-item${data.rate_limited_count > 0 ? ' is-err' : ''}`}>
+            <span>限流拦截</span>
+            <strong>{data.rate_limited_count} 次</strong>
+          </span>
+          <span className={`ai-usage-health-item${data.failed_count > 0 ? ' is-err' : ''}`}>
+            <span>调用失败</span>
+            <strong>{data.failed_count} 次</strong>
+          </span>
+          <span className={`ai-usage-health-item${data.usage_unavailable_count > 0 ? ' is-warn' : ''}`}>
+            <span>用量未上报</span>
+            <strong>{data.usage_unavailable_count} 次</strong>
+          </span>
+        </div>
+      </section>
+
+      <Card title="按功能能力统计" className="surface" style={{ marginTop: 16 }} styles={{ body: { padding: 0 } }}>
         <Table
           rowKey="capability"
           size="small"
           pagination={false}
           dataSource={data.by_capability}
           columns={[
-            { title: '能力', dataIndex: 'capability', render: (v: string) => <Tag color="blue">{CAPABILITY_LABELS[v] || v || '未知'}</Tag> },
-            { title: '调用次数', dataIndex: 'calls' },
-            { title: 'Token 消耗', dataIndex: 'tokens' },
-            { title: '估算成本 (RMB)', dataIndex: 'cost', render: (v: number) => v.toFixed(4) },
+            { title: '功能能力', dataIndex: 'capability', render: (v: string) => <Tag color="blue">{CAPABILITY_LABELS[v] || v || '未知'}</Tag> },
+            { title: '调用次数', dataIndex: 'calls', align: 'right', render: (v: number) => formatCount(v) },
+            { title: 'Token 消耗', dataIndex: 'tokens', align: 'right', render: (v: number) => formatCount(v) },
+            { title: '预估费用（元）', dataIndex: 'cost', align: 'right', render: (v: number) => v.toFixed(4) },
           ]}
         />
       </Card>
+
       <Card title="按模型分层统计" className="surface" style={{ marginTop: 16 }} styles={{ body: { padding: 0 } }}>
         <Table
           rowKey="tier"
@@ -172,9 +248,9 @@ function OverviewTab({ data, loading }: { data?: AiUsageStats; loading: boolean 
           dataSource={data.by_tier}
           columns={[
             { title: '模型分层', dataIndex: 'tier', render: (v: string) => <Tag color={TIER_COLORS[v] || 'default'}>{TIER_LABELS[v] || v}</Tag> },
-            { title: '调用次数', dataIndex: 'calls' },
-            { title: 'Token 消耗', dataIndex: 'tokens' },
-            { title: '估算成本 (RMB)', dataIndex: 'cost', render: (v: number) => v.toFixed(4) },
+            { title: '调用次数', dataIndex: 'calls', align: 'right', render: (v: number) => formatCount(v) },
+            { title: 'Token 消耗', dataIndex: 'tokens', align: 'right', render: (v: number) => formatCount(v) },
+            { title: '预估费用（元）', dataIndex: 'cost', align: 'right', render: (v: number) => v.toFixed(4) },
           ]}
         />
       </Card>
@@ -198,11 +274,11 @@ function TimeseriesTab({ data, loading }: { data?: AiUsageStats; loading: boolea
         { type: 'value', name: 'Token', minInterval: 1 },
       ],
       series: [
-        { name: '调用次数', type: 'bar', data: rows.map(r => r.calls), itemStyle: { color: '#167c72' } },
-        { name: 'Token 消耗', type: 'line', yAxisIndex: 1, data: rows.map(r => r.tokens), smooth: true, itemStyle: { color: '#4776bd' } },
-        { name: '缓存命中', type: 'line', data: rows.map(r => r.cache_hits), smooth: true, itemStyle: { color: '#52c41a' } },
-        { name: '降级', type: 'line', data: rows.map(r => r.degraded), smooth: true, itemStyle: { color: '#fa8c16' } },
-        { name: '限流', type: 'line', data: rows.map(r => r.rate_limited), smooth: true, itemStyle: { color: '#cf1322' } },
+        { name: '调用次数', type: 'bar', barMaxWidth: 24, data: rows.map(r => r.calls), itemStyle: { color: '#09090b', borderRadius: [4, 4, 0, 0] } },
+        { name: 'Token 消耗', type: 'line', yAxisIndex: 1, data: rows.map(r => r.tokens), smooth: true, itemStyle: { color: '#2563eb' } },
+        { name: '缓存命中', type: 'line', data: rows.map(r => r.cache_hits), smooth: true, itemStyle: { color: '#10b981' } },
+        { name: '降级', type: 'line', data: rows.map(r => r.degraded), smooth: true, itemStyle: { color: '#f59e0b' } },
+        { name: '限流', type: 'line', data: rows.map(r => r.rate_limited), smooth: true, itemStyle: { color: '#e11d48' } },
       ],
     }
   }, [data])
@@ -244,31 +320,31 @@ function BreakdownTab({ data, loading }: { data?: AiUsageStats; loading: boolean
             dataSource={data.by_route}
             columns={[
               { title: '场景', dataIndex: 'route', render: (v: string) => ROUTE_LABELS[v] || v || '未知' },
-              { title: '调用次数', dataIndex: 'calls' },
-              { title: 'Token 消耗', dataIndex: 'tokens' },
-              { title: '估算成本 (RMB)', dataIndex: 'cost', render: (v: number) => v.toFixed(4) },
+              { title: '调用次数', dataIndex: 'calls', align: 'right' },
+              { title: 'Token 消耗', dataIndex: 'tokens', align: 'right' },
+              { title: '预估费用（元）', dataIndex: 'cost', align: 'right', render: (v: number) => v.toFixed(4) },
             ]}
           />
         </Card>
       </Col>
       <Col xs={24} lg={12}>
-        <Card title="按能力 (capability)" className="surface" styles={{ body: { padding: 0 } }}>
+        <Card title="按功能能力" className="surface" styles={{ body: { padding: 0 } }}>
           <Table
             rowKey="capability"
             size="small"
             pagination={false}
             dataSource={data.by_capability}
             columns={[
-              { title: '能力', dataIndex: 'capability', render: (v: string) => <Tag color="blue">{CAPABILITY_LABELS[v] || v || '未知'}</Tag> },
-              { title: '调用次数', dataIndex: 'calls' },
-              { title: 'Token 消耗', dataIndex: 'tokens' },
-              { title: '估算成本 (RMB)', dataIndex: 'cost', render: (v: number) => v.toFixed(4) },
+              { title: '功能能力', dataIndex: 'capability', render: (v: string) => <Tag color="blue">{CAPABILITY_LABELS[v] || v || '未知'}</Tag> },
+              { title: '调用次数', dataIndex: 'calls', align: 'right' },
+              { title: 'Token 消耗', dataIndex: 'tokens', align: 'right' },
+              { title: '预估费用（元）', dataIndex: 'cost', align: 'right', render: (v: number) => v.toFixed(4) },
             ]}
           />
         </Card>
       </Col>
       <Col xs={24} lg={12}>
-        <Card title="按供应商 (provider)" className="surface" styles={{ body: { padding: 0 } }}>
+        <Card title="按模型供应商" className="surface" styles={{ body: { padding: 0 } }}>
           <Table
             rowKey="provider"
             size="small"
@@ -276,25 +352,25 @@ function BreakdownTab({ data, loading }: { data?: AiUsageStats; loading: boolean
             dataSource={data.by_provider}
             columns={[
               { title: '供应商', dataIndex: 'provider', render: (v: string) => <Tag color="geekblue">{PROVIDER_LABELS[v] || v || '未知'}</Tag> },
-              { title: '调用次数', dataIndex: 'calls' },
-              { title: 'Token 消耗', dataIndex: 'tokens' },
-              { title: '估算成本 (RMB)', dataIndex: 'cost', render: (v: number) => v.toFixed(4) },
+              { title: '调用次数', dataIndex: 'calls', align: 'right' },
+              { title: 'Token 消耗', dataIndex: 'tokens', align: 'right' },
+              { title: '预估费用（元）', dataIndex: 'cost', align: 'right', render: (v: number) => v.toFixed(4) },
             ]}
           />
         </Card>
       </Col>
       <Col xs={24} lg={12}>
-        <Card title="按模型 (model)" className="surface" styles={{ body: { padding: 0 } }}>
+        <Card title="按具体模型" className="surface" styles={{ body: { padding: 0 } }}>
           <Table
             rowKey="model"
             size="small"
             pagination={false}
             dataSource={data.by_model}
             columns={[
-              { title: '模型', dataIndex: 'model', render: (v: string) => <code style={{ fontSize: 12 }}>{v || '未知'}</code> },
-              { title: '调用次数', dataIndex: 'calls' },
-              { title: 'Token 消耗', dataIndex: 'tokens' },
-              { title: '估算成本 (RMB)', dataIndex: 'cost', render: (v: number) => v.toFixed(4) },
+              { title: '模型名称', dataIndex: 'model', render: (v: string) => <code style={{ fontSize: 12 }}>{v || '未知'}</code> },
+              { title: '调用次数', dataIndex: 'calls', align: 'right' },
+              { title: 'Token 消耗', dataIndex: 'tokens', align: 'right' },
+              { title: '预估费用（元）', dataIndex: 'cost', align: 'right', render: (v: number) => v.toFixed(4) },
             ]}
           />
         </Card>
@@ -308,9 +384,9 @@ function BreakdownTab({ data, loading }: { data?: AiUsageStats; loading: boolean
             dataSource={data.by_role}
             columns={[
               { title: '角色', dataIndex: 'role', render: (v: string) => ROLE_LABELS[v] || v || '未知' },
-              { title: '调用次数', dataIndex: 'calls' },
-              { title: 'Token 消耗', dataIndex: 'tokens' },
-              { title: '估算成本 (RMB)', dataIndex: 'cost', render: (v: number) => v.toFixed(4) },
+              { title: '调用次数', dataIndex: 'calls', align: 'right' },
+              { title: 'Token 消耗', dataIndex: 'tokens', align: 'right' },
+              { title: '预估费用（元）', dataIndex: 'cost', align: 'right', render: (v: number) => v.toFixed(4) },
             ]}
           />
         </Card>
@@ -324,15 +400,35 @@ function BreakdownTab({ data, loading }: { data?: AiUsageStats; loading: boolean
 function SafetyTab({ data, loading }: { data?: AiUsageStats; loading: boolean }) {
   if (loading && !data) return <Card className="surface"><WorkspaceLoading label="正在加载降级统计" /></Card>
   if (!data) return <Empty description="暂无数据" />
+
+  const safetyRows = [
+    { key: 'oos', label: '无关问题拦截', count: data.out_of_scope_blocked_count, tone: data.out_of_scope_blocked_count > 0 ? 'warn' : 'ok' },
+    { key: 'rate', label: '触发频次限流', count: data.rate_limited_count, tone: data.rate_limited_count > 0 ? 'err' : 'ok' },
+    { key: 'degrade', label: '自动降级次数', count: data.degraded_count, tone: data.degraded_count > 0 ? 'warn' : 'ok' },
+    { key: 'fail', label: '模型调用失败', count: data.failed_count, tone: data.failed_count > 0 ? 'err' : 'ok' },
+    { key: 'unavail', label: '用量未上报', count: data.usage_unavailable_count, tone: data.usage_unavailable_count > 0 ? 'warn' : 'ok' },
+  ] as const
+
   return (
     <Row gutter={[16, 16]}>
       <Col xs={24} lg={8}>
-        <Card title="安全指标" className="surface">
-          <Statistic title="无关问题拦截次数" value={data.out_of_scope_blocked_count} prefix={<SafetyOutlined />} valueStyle={{ color: '#7e67b4' }} />
-          <Statistic title="限流次数" value={data.rate_limited_count} prefix={<StopOutlined />} valueStyle={{ color: '#cf1322' }} style={{ marginTop: 16 }} />
-          <Statistic title="降级次数" value={data.degraded_count} prefix={<FireOutlined />} valueStyle={{ color: '#fa8c16' }} style={{ marginTop: 16 }} />
-          <Statistic title="模型失败次数" value={data.failed_count} prefix={<ClockCircleOutlined />} valueStyle={{ color: '#cf1322' }} style={{ marginTop: 16 }} />
-          <Statistic title="Token 缺失行数" value={data.usage_unavailable_count} prefix={<ThunderboltOutlined />} valueStyle={{ color: '#fa8c16' }} style={{ marginTop: 16 }} />
+        <Card title="安全与降级指标" className="surface" styles={{ body: { padding: 0 } }}>
+          <div className="ai-usage-safety-list">
+            {safetyRows.map((row) => (
+              <div key={row.key} className="ai-usage-safety-row">
+                <span className="ai-usage-safety-label">
+                  <span
+                    className={`ce-status-dot ${row.tone === 'err' ? 'tone-err' : row.tone === 'warn' ? 'tone-warn' : 'tone-muted'}`}
+                    aria-hidden="true"
+                  />
+                  {row.label}
+                </span>
+                <span className={`ai-usage-safety-val${row.tone === 'err' ? ' is-err' : row.tone === 'warn' ? ' is-warn' : ''}`}>
+                  {formatCount(row.count)}
+                </span>
+              </div>
+            ))}
+          </div>
         </Card>
       </Col>
       <Col xs={24} lg={16}>
@@ -341,16 +437,17 @@ function SafetyTab({ data, loading }: { data?: AiUsageStats; loading: boolean })
             rowKey="reason"
             size="small"
             pagination={false}
+            locale={{ emptyText: '统计时段内暂无降级记录' }}
             dataSource={data.by_degrade_reason}
             columns={[
-              { title: '降级原因', dataIndex: 'reason', render: (v: string) => <Tag color="orange">{v || '未知'}</Tag> },
-              { title: '次数', dataIndex: 'count' },
+              { title: '降级原因', dataIndex: 'reason', render: (v: string) => <Tag color="orange">{DEGRADE_REASON_LABELS[v] || v || '未知'}</Tag> },
+              { title: '次数', dataIndex: 'count', align: 'right', render: (v: number) => formatCount(v) },
             ]}
           />
-          <Typography.Paragraph type="secondary" style={{ padding: 12, marginBottom: 0 }}>
-            说明：范围外拦截由规则与 LLM 双层判定，命中后使用固定中文兜底回复，不进入大模型生成；
-            限流与降级由 Guard 模块在 LLM 调用前判定，命中后工单/查询等业务接口仍可使用。
-            Token 缺失行数表示模型响应未返回 usage 块的调用数（已诚实标记 usage_unavailable=true，不伪造 0）。
+          <Typography.Paragraph type="secondary" style={{ padding: 12, marginBottom: 0, fontSize: 12.5 }}>
+            说明：范围外拦截由规则与大模型双重判定，命中后直接返回标准政务引导语，不进入生成链路；
+            限流与降级在模型调用前自动生效，命中后工单办理与查询主流程不受影响；
+            “用量未上报”指上游模型响应未返回 Token 统计明细的记录，系统按实记录不补零。
           </Typography.Paragraph>
         </Card>
       </Col>
@@ -397,7 +494,7 @@ function LogsTab() {
       <div className="ai-usage-filters">
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Select
-            aria-label="按能力筛选" allowClear placeholder="能力" style={{ width: 140 }}
+            aria-label="按能力筛选" allowClear placeholder="功能能力" style={{ width: 140 }}
             value={capability} onChange={v => { setCapability(v); setPage(1) }}
             options={Object.entries(CAPABILITY_LABELS).map(([value, label]) => ({ value, label }))}
           />
@@ -440,37 +537,37 @@ function LogsTab() {
         dataSource={query.data?.items}
         scroll={compact ? undefined : { x: 1400 }}
         columns={compact ? mobileColumns : [
-          { title: '时间', dataIndex: 'created_at', width: 160, render: (v: string) => dayjs(v).format('YYYY-MM-DD HH:mm:ss') },
-          { title: 'request_id', dataIndex: 'request_id', width: 120, ellipsis: true, render: (v: string) => <code style={{ fontSize: 11 }}>{v ? v.slice(0, 10) + '…' : '—'}</code> },
-          { title: 'session_id', dataIndex: 'session_id', width: 140, ellipsis: true, render: (v: string | null) => <code style={{ fontSize: 11 }}>{v ? v.slice(0, 14) + '…' : '—'}</code> },
-          { title: '角色', dataIndex: 'role', width: 90, render: (v: string) => ROLE_LABELS[v] || v || '—' },
-          { title: '能力', dataIndex: 'capability', width: 110, render: (v: string) => v ? <Tag color="blue" style={{ fontSize: 11 }}>{CAPABILITY_LABELS[v] || v}</Tag> : '—' },
-          { title: '场景', dataIndex: 'route', width: 110, render: (v: string) => v ? (ROUTE_LABELS[v] || v) : '—' },
+          { title: '时间', dataIndex: 'created_at', width: 152, render: (v: string) => dayjs(v).format('MM-DD HH:mm:ss') },
+          { title: '请求编号', dataIndex: 'request_id', width: 118, ellipsis: true, render: (v: string) => <code style={{ fontSize: 11 }}>{v ? v.slice(0, 10) + '…' : '—'}</code> },
+          { title: '会话编号', dataIndex: 'session_id', width: 136, ellipsis: true, render: (v: string | null) => <code style={{ fontSize: 11 }}>{v ? v.slice(0, 14) + '…' : '—'}</code> },
+          { title: '角色', dataIndex: 'role', width: 88, render: (v: string) => ROLE_LABELS[v] || v || '—' },
+          { title: '能力', dataIndex: 'capability', width: 108, render: (v: string) => v ? <Tag color="blue" style={{ fontSize: 11 }}>{CAPABILITY_LABELS[v] || v}</Tag> : '—' },
+          { title: '场景', dataIndex: 'route', width: 108, render: (v: string) => v ? (ROUTE_LABELS[v] || v) : '—' },
           { title: '分层', dataIndex: 'model_tier', width: 90, render: (v: string) => <Tag color={TIER_COLORS[v] || 'default'} style={{ fontSize: 11 }}>{TIER_LABELS[v] || v}</Tag> },
           { title: '供应商', dataIndex: 'provider', width: 100, render: (v: string) => v ? <Tag color="geekblue" style={{ fontSize: 11 }}>{PROVIDER_LABELS[v] || v}</Tag> : '—' },
           { title: '模型', dataIndex: 'model_name', width: 130, ellipsis: true, render: (v: string) => <code style={{ fontSize: 11 }}>{v || '—'}</code> },
-          { title: 'Token', width: 130, render: (_: unknown, r: AiUsageLogItem) => (
+          { title: 'Token', width: 128, render: (_: unknown, r: AiUsageLogItem) => (
             <span>
               <span>{r.total_tokens || (r.input_tokens + r.output_tokens)}</span>
-              {r.usage_unavailable && <Tag color="orange" style={{ fontSize: 10, marginLeft: 4 }}>未返回</Tag>}
+              {r.usage_unavailable && <Tag color="orange" style={{ fontSize: 10, marginLeft: 4 }}>未上报</Tag>}
               {r.text_count != null && <small style={{ color: '#888', marginLeft: 4 }}>(×{r.text_count})</small>}
             </span>
           ) },
-          { title: '耗时', dataIndex: 'latency_ms', width: 80, render: (v: number) => `${v}ms` },
-          { title: '成本 (RMB)', dataIndex: 'estimated_cost_rmb', width: 100, render: (v: number) => v ? v.toFixed(4) : '0' },
+          { title: '耗时', dataIndex: 'latency_ms', width: 82, render: (v: number) => formatLatencyMs(v) },
+          { title: '费用（元）', dataIndex: 'estimated_cost_rmb', width: 96, render: (v: number) => v ? v.toFixed(4) : '0' },
           {
-            title: '标记', width: 220, render: (_: unknown, r: AiUsageLogItem) => (
+            title: '标记', width: 210, render: (_: unknown, r: AiUsageLogItem) => (
               <>
                 {r.cache_hit && <Tag color="green" style={{ fontSize: 11 }}>缓存</Tag>}
                 {r.rate_limited && <Tag color="red" style={{ fontSize: 11 }}>限流</Tag>}
-                {r.budget_exceeded && <Tag color="magenta" style={{ fontSize: 11 }}>预算超</Tag>}
+                {r.budget_exceeded && <Tag color="magenta" style={{ fontSize: 11 }}>超预算</Tag>}
                 {r.degraded && <Tag color="orange" style={{ fontSize: 11 }}>降级</Tag>}
-                {r.degrade_reason && <Tag style={{ fontSize: 11 }}>{r.degrade_reason}</Tag>}
+                {r.degrade_reason && <Tag style={{ fontSize: 11 }}>{DEGRADE_REASON_LABELS[r.degrade_reason] || r.degrade_reason}</Tag>}
                 {!r.success && <Tag color="volcano" style={{ fontSize: 11 }}>失败</Tag>}
                 {r.error_code && <Tag color="red" style={{ fontSize: 11 }}>{r.error_code}</Tag>}
                 {r.success && !r.cache_hit && !r.rate_limited && !r.degraded && <Tag style={{ fontSize: 11 }}>正常</Tag>}
               </>
-            )
+            ),
           },
           { title: '错误码', dataIndex: 'error_code', ellipsis: true, render: (v: string | null) => v || '—' },
           { title: '操作', key: 'actions', width: 72, render: (_, row) => <Button size="small" type="link" onClick={() => setSelected(row)}>详情</Button> },
@@ -491,7 +588,7 @@ function LogsTab() {
 }
 
 function AiUsageLogDetail({ log }: { log: AiUsageLogItem }) {
-  const tokens = log.usage_unavailable ? '未返回' : log.total_tokens || (log.input_tokens + log.output_tokens)
+  const tokens = log.usage_unavailable ? '未上报' : log.total_tokens || (log.input_tokens + log.output_tokens)
   return <Descriptions column={1} size="small" className="policy-result-text" items={[
     { key: 'date', label: '时间', children: dayjs(log.created_at).format('YYYY-MM-DD HH:mm:ss') },
     { key: 'request', label: '请求编号', children: log.request_id || '—' },
@@ -502,10 +599,10 @@ function AiUsageLogDetail({ log }: { log: AiUsageLogItem }) {
     { key: 'provider', label: '供应商', children: PROVIDER_LABELS[log.provider || ''] || log.provider || '—' },
     { key: 'tier', label: '分层', children: TIER_LABELS[log.model_tier] || log.model_tier || '—' },
     { key: 'tokens', label: '使用 Token', children: tokens },
-    { key: 'latency', label: '耗时', children: `${log.latency_ms} ms` },
-    { key: 'cost', label: '预估成本（元）', children: log.estimated_cost_rmb?.toFixed(4) ?? '—' },
+    { key: 'latency', label: '耗时', children: formatLatencyMs(log.latency_ms) },
+    { key: 'cost', label: '预估费用（元）', children: log.estimated_cost_rmb?.toFixed(4) ?? '—' },
     { key: 'result', label: '结果', children: log.success ? '成功' : '失败' },
-    { key: 'degrade', label: '降级原因', children: log.degrade_reason || '—' },
+    { key: 'degrade', label: '降级原因', children: log.degrade_reason ? (DEGRADE_REASON_LABELS[log.degrade_reason] || log.degrade_reason) : '—' },
     { key: 'error', label: '错误码', children: log.error_code || '—' },
   ]} />
 }

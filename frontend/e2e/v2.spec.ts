@@ -101,19 +101,22 @@ test('坐席批量派发返回逐条结果并下载筛选后的工单 CSV', asyn
 
   await useToken(page, agent)
   await page.goto(`/agent/tickets?keyword=${keyword}`)
-  for (const ticket of [first, second, pending]) {
+  await expect(page.getByRole('row').filter({ hasText: pending.ticket_id }).getByRole('checkbox')).toBeDisabled()
+  for (const ticket of [first, second]) {
     await page.getByRole('row').filter({ hasText: ticket.ticket_id }).getByRole('checkbox').check()
   }
   const toolbar = page.getByRole('region', { name: '批量派发操作栏' })
-  await expect(toolbar).toContainText('已选 3 条')
+  await expect(toolbar).toContainText('已选 2 条')
+  // Advance second ticket's version concurrently to verify per-ticket partial failure feedback.
+  await api(request, `/tickets/${second.ticket_id}/remind`, agent, { version: 2, remark: '并发版本推进' })
   await toolbar.getByRole('button', { name: '批量派发' }).click()
   const dialog = page.getByRole('dialog', { name: /批量派发（/ })
   await dialog.getByRole('combobox', { name: '责任部门' }).click()
   await page.locator('.ant-select-dropdown').getByText(departmentName, { exact: true }).click()
   await dialog.getByRole('button', { name: '确认派发' }).click()
   const result = page.getByRole('dialog', { name: '批量派发结果' })
-  await expect(result).toContainText('成功 2 条，失败 1 条')
-  for (const ticket of [first, second, pending]) await expect(result).toContainText(ticket.ticket_id)
+  await expect(result).toContainText('成功 1 条，失败 1 条')
+  for (const ticket of [first, second]) await expect(result).toContainText(ticket.ticket_id)
   await result.getByRole('button', { name: '知道了' }).click()
   const csv = await downloadCsv(page)
   for (const ticket of [first, second, pending]) expect(csv).toContain(ticket.ticket_id)

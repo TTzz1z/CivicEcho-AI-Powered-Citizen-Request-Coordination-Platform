@@ -1,6 +1,6 @@
 import { DeleteOutlined, DownloadOutlined, EyeInvisibleOutlined, FileProtectOutlined, InboxOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Drawer, Empty, Form, Input, List, Modal, Select, Space, Spin, Tag, Typography, Upload, message, type UploadFile } from 'antd'
+import { Alert, App, Button, Card, Drawer, Empty, Form, Input, List, Modal, Select, Space, Spin, Tag, Typography, Upload, type UploadFile } from 'antd'
 import dayjs from 'dayjs'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { attachmentKeys, canPreviewAttachment, deleteAttachment, downloadAttachment, listAttachments, loadAttachmentPreview, uploadAttachment } from '../api/attachments'
@@ -60,6 +60,7 @@ function typeOptions(user:User|null){
 }
 
 export function AttachmentPanel({ticketId,status,user}:{ticketId:string;status:TicketStatus;user:User|null}){
+  const {message}=App.useApp()
   const qc=useQueryClient();const [uploadOpen,setUploadOpen]=useState(false);const [deleteTarget,setDeleteTarget]=useState<TicketAttachment|null>(null)
   const [preview, setPreview] = useState<TicketAttachment | null>(null)
   const [fileError, setFileError] = useState('')

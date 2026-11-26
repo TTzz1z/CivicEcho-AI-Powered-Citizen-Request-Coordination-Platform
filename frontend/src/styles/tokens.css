@@ -50,5 +50,5 @@
   --ce-topbar: 50px;
 
   --ce-font: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
-  --ce-mono: "JetBrains Mono", "SF Mono", "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+  --ce-mono: "JetBrains Mono", "SF Mono", "IBM Plex Mono", "Cascadia Mono", Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans SC", monospace;
 }

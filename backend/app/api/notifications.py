@@ -1,6 +1,10 @@
 import asyncio
+from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
+import logging
+import threading
 import time
 
 from fastapi import APIRouter, Depends, Header, Query, Request
@@ -11,40 +15,191 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from ..authorization import Principal
+from ..config import get_settings
 from ..database import SessionLocal, get_db
-from ..errors import AuthenticationError, PermissionDenied
-from ..repositories.aftercare import AftercareRepository, NotificationRepository
+from ..errors import AuthenticationError, BusinessError, PermissionDenied
+from ..models import UserModel
+from ..repositories.aftercare import (
+    NOTIFICATION_PG_CHANNEL,
+    AftercareRepository,
+    NotificationRepository,
+)
 from ..repositories.identity import AuditRepository
 from ..schemas import NotificationChannelRead, NotificationList, NotificationRead, SuccessResponse
+from ..security import decode_access_token
 from ..services.aftercare_service import AftercareService
 from .dependencies import _authenticate, bearer, get_user_principal
 
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/notifications", tags=["notifications"])
 
 _SSE_POLL_INTERVAL_SECONDS = 2.0
 _SSE_PING_INTERVAL_SECONDS = 20.0
 _SSE_MAX_SECONDS = 240.0
+_SSE_MAX_CONCURRENT_PER_USER = 3
+
+
+class _StreamTokenRevoked(Exception):
+    """Raised when a streaming session's JWT token_version is revoked or user disabled."""
+
+
+@dataclass(frozen=True)
+class _StreamAuth:
+    principal: Principal
+    token_version: int
+
+
+@dataclass(eq=False)
+class _StreamSubscription:
+    user_id: int
+    loop: asyncio.AbstractEventLoop
+    event: asyncio.Event
+
+
+def _psycopg_dsn(database_url: str) -> str | None:
+    if not database_url:
+        return None
+    if database_url.startswith("postgresql+psycopg://"):
+        return "postgresql://" + database_url[len("postgresql+psycopg://"):]
+    if database_url.startswith("postgresql://") or database_url.startswith("postgres://"):
+        return database_url
+    return None
+
+
+class NotificationStreamBroker:
+    """Shared PostgreSQL LISTEN/NOTIFY fan-out with per-user concurrency caps and poll fallback."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._subscribers: dict[int, set[_StreamSubscription]] = defaultdict(set)
+        self._listener_thread: threading.Thread | None = None
+        self._stop_event = threading.Event()
+        self._listen_enabled = True
+
+    def active_count(self, user_id: int) -> int:
+        with self._lock:
+            return len(self._subscribers.get(user_id, ()))
+
+    def subscribe(self, user_id: int, loop: asyncio.AbstractEventLoop) -> _StreamSubscription:
+        sub = _StreamSubscription(user_id=user_id, loop=loop, event=asyncio.Event())
+        with self._lock:
+            current = self._subscribers[user_id]
+            if len(current) >= _SSE_MAX_CONCURRENT_PER_USER:
+                raise BusinessError(
+                    "SSE_TOO_MANY_CONNECTIONS",
+                    f"实时通知连接数已达上限（最多 {_SSE_MAX_CONCURRENT_PER_USER} 个），请关闭多余标签页",
+                    429,
+                    {"retry_after": 10, "max_connections": _SSE_MAX_CONCURRENT_PER_USER},
+                )
+            current.add(sub)
+            self._ensure_listener_locked()
+        return sub
+
+    def unsubscribe(self, sub: _StreamSubscription) -> None:
+        with self._lock:
+            subs = self._subscribers.get(sub.user_id)
+            if subs is not None:
+                subs.discard(sub)
+                if not subs:
+                    self._subscribers.pop(sub.user_id, None)
+
+    def notify_local(self, user_id: int) -> None:
+        with self._lock:
+            targets = list(self._subscribers.get(user_id, ()))
+        for sub in targets:
+            try:
+                if not sub.loop.is_closed():
+                    sub.loop.call_soon_threadsafe(sub.event.set)
+            except RuntimeError:
+                pass
+
+    def reset_for_tests(self) -> None:
+        with self._lock:
+            self._subscribers.clear()
+
+    def _ensure_listener_locked(self) -> None:
+        if not self._listen_enabled:
+            return
+        if self._listener_thread is not None and self._listener_thread.is_alive():
+            return
+        dsn = _psycopg_dsn(get_settings().database_url)
+        if not dsn:
+            return
+        self._stop_event.clear()
+        thread = threading.Thread(
+            target=self._listen_loop,
+            name="pg-notification-listener",
+            daemon=True,
+        )
+        self._listener_thread = thread
+        thread.start()
+
+    def _listen_loop(self) -> None:
+        try:
+            import psycopg
+        except ImportError:
+            logger.warning("psycopg unavailable for PG LISTEN; using polling fallback")
+            return
+        backoff = 1.0
+        while not self._stop_event.is_set():
+            with self._lock:
+                has_subs = bool(self._subscribers)
+            if not has_subs:
+                time.sleep(0.5)
+                continue
+            dsn = _psycopg_dsn(get_settings().database_url)
+            if not dsn:
+                return
+            try:
+                with psycopg.connect(dsn, autocommit=True, connect_timeout=5) as conn:
+                    conn.execute(f"LISTEN {NOTIFICATION_PG_CHANNEL}")
+                    backoff = 1.0
+                    while not self._stop_event.is_set():
+                        with self._lock:
+                            if not self._subscribers:
+                                break
+                        for notify in conn.notifies(timeout=1.0):
+                            try:
+                                uid = int((notify.payload or "").strip())
+                            except ValueError:
+                                continue
+                            self.notify_local(uid)
+            except Exception as exc:
+                logger.debug("PG LISTEN reconnect after error: %s", type(exc).__name__)
+                self._stop_event.wait(backoff)
+                backoff = min(backoff * 2.0, 10.0)
+
+
+_notification_broker = NotificationStreamBroker()
 
 
 def get_service(db: Session = Depends(get_db)) -> AftercareService:
     return AftercareService(AftercareRepository(db), NotificationRepository(db), AuditRepository(db))
 
 
-async def get_stream_principal(
+async def get_stream_auth(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-) -> Principal:
+) -> _StreamAuth:
     """Authenticate SSE caller using a short-lived DB session that closes before streaming."""
-    def _auth() -> Principal:
+    def _auth() -> _StreamAuth:
         with SessionLocal() as db:
             principal = _authenticate(credentials, db)
         if principal.kind == "service":
             raise PermissionDenied()
-        if principal.kind != "user":
+        if principal.kind != "user" or credentials is None:
             raise AuthenticationError()
-        return principal
+        payload = decode_access_token(credentials.credentials)
+        token_ver = int(payload.get("ver", 1))
+        return _StreamAuth(principal=principal, token_version=token_ver)
 
     return await run_in_threadpool(_auth)
+
+
+async def get_stream_principal(
+    auth: _StreamAuth = Depends(get_stream_auth),
+) -> Principal:
+    return auth.principal
 
 
 def _format_sse(event: str, data: object, event_id: str | None = None) -> str:
@@ -64,8 +219,17 @@ def _fetch_stream_batch(
     cursor: tuple[datetime, str] | None,
     *,
     initial: bool,
+    expected_token_version: int | None = None,
 ) -> tuple[int, list[tuple[str, dict]], tuple[datetime, str] | None]:
     with SessionLocal() as db:
+        if expected_token_version is not None:
+            user = db.get(UserModel, user_id)
+            if (
+                not user
+                or not user.is_active
+                or int(getattr(user, "token_version", 1) or 1) != expected_token_version
+            ):
+                raise _StreamTokenRevoked()
         repo = NotificationRepository(db)
         effective_cursor = repo.resolve_stream_cursor(user_id, raw_last_id) if initial else cursor
         unread_count, items, next_cursor = repo.stream_updates(user_id, effective_cursor)
@@ -84,9 +248,12 @@ async def stream_notifications(
     request: Request,
     last_event_id_header: str | None = Header(default=None, alias="Last-Event-ID"),
     last_event_id_query: str | None = Query(default=None, alias="last_event_id"),
-    principal: Principal = Depends(get_stream_principal),
+    auth: _StreamAuth = Depends(get_stream_auth),
 ):
+    principal = auth.principal
+    expected_ver = auth.token_version
     raw_last_id = (last_event_id_header or last_event_id_query or "").strip() or None
+    subscription = _notification_broker.subscribe(principal.user_id, asyncio.get_running_loop())
 
     async def event_generator():
         started_at = time.monotonic()
@@ -104,6 +271,7 @@ async def stream_notifications(
                 raw_last_id,
                 None,
                 initial=True,
+                expected_token_version=expected_ver,
             )
             yield _format_sse("unread_count", {"unread_count": unread_count})
             last_unread = unread_count
@@ -117,7 +285,12 @@ async def stream_notifications(
                 remaining = max_seconds - (time.monotonic() - started_at)
                 if remaining <= 0:
                     break
-                await asyncio.sleep(min(poll_interval, remaining))
+                wait_timeout = min(poll_interval, remaining)
+                try:
+                    await asyncio.wait_for(subscription.event.wait(), timeout=wait_timeout)
+                    subscription.event.clear()
+                except asyncio.TimeoutError:
+                    pass
                 if await request.is_disconnected():
                     break
 
@@ -127,6 +300,7 @@ async def stream_notifications(
                     None,
                     cursor,
                     initial=False,
+                    expected_token_version=expected_ver,
                 )
                 if unread_count != last_unread:
                     yield _format_sse("unread_count", {"unread_count": unread_count})
@@ -139,6 +313,11 @@ async def stream_notifications(
                 if (now_mono - last_ping_at) >= ping_interval:
                     yield _format_sse("ping", {"ts": datetime.now(timezone.utc).isoformat()})
                     last_ping_at = now_mono
+        except _StreamTokenRevoked:
+            yield _format_sse(
+                "error",
+                {"code": "TOKEN_REVOKED", "message": "登录凭据已失效，请重新登录"},
+            )
         except SQLAlchemyError:
             yield _format_sse(
                 "error",
@@ -146,6 +325,8 @@ async def stream_notifications(
             )
         except asyncio.CancelledError:
             return
+        finally:
+            _notification_broker.unsubscribe(subscription)
 
     return StreamingResponse(
         event_generator(),

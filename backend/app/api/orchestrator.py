@@ -13,13 +13,13 @@ from starlette.concurrency import run_in_threadpool
 
 from ..authorization import Principal
 from ..database import get_db
-from ..errors import PermissionDenied
+from ..errors import BusinessError, PermissionDenied
 from ..logging_config import request_id_context
 from ..model_governance import model_caller
 from ..schemas import SuccessResponse
 from ..services.language_guard import ensure_chinese_response
 from ..services.orchestrator_service import get_orchestrator
-from .dependencies import get_optional_principal
+from .dependencies import get_optional_principal, require_chat_rate_limit
 from .notifications import _format_sse
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,7 @@ def orchestrator_chat(
     payload: OrchestratorRequest,
     request: Request,
     principal: Principal = Depends(get_optional_principal),
+    _: None = Depends(require_chat_rate_limit),
     db: Session = Depends(get_db),
 ):
     """Process a citizen message through the unified orchestrator.
@@ -97,6 +98,13 @@ def orchestrator_chat(
     result = orchestrator.process(payload.message, user_context, payload.route_hint,
                                   db=db, principal=principal,
                                   session_id=payload.session_id)
+    if result.rate_limited:
+        raise BusinessError(
+            "CHAT_RATE_LIMITED",
+            "对话请求过于频繁，请稍后重试",
+            429,
+            {"retry_after": 60},
+        )
 
     # Defense-in-depth: never return non-Chinese citizen-facing text
     message = ensure_chinese_response(result.message, source="orchestrator")
@@ -135,6 +143,7 @@ async def orchestrator_chat_stream(
     payload: OrchestratorRequest,
     request: Request,
     principal: Principal = Depends(get_optional_principal),
+    _: None = Depends(require_chat_rate_limit),
 ):
     """Stream citizen orchestrator responses as SSE (`meta` -> `delta` -> `done`)."""
     orchestrator = get_orchestrator()

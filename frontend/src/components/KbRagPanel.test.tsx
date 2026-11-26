@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { KbRagStreamDone, KbRagStreamHandlers } from '../api/kb'
 import { ApiError } from '../api/client'
 import { renderApp } from '../test/render'
-import { KbRagPanel } from './KbRagPanel'
+import { KbRagPanel, QUICK_POLICY_QUESTIONS } from './KbRagPanel'
 
 const kb = vi.hoisted(() => ({ stream: vi.fn(), feedback: vi.fn() }))
 vi.mock('../api/kb', () => ({ streamRagQuery: kb.stream, submitKbFeedback: kb.feedback }))
@@ -198,5 +198,42 @@ describe('KbRagPanel', () => {
 
     expect(await screen.findByText('后续检索失败')).toBeInTheDocument()
     expect(screen.queryByText('第一次查询的旧政策回答。')).not.toBeInTheDocument()
+  })
+
+  it('replaces bulky top alert with compact hint, omits default English eyebrow, and triggers streaming on quick chip click', async () => {
+    const done: KbRagStreamDone = {
+      answer: '符合条件的就业困难人员可按规定申领社保补贴。',
+      citations: [],
+      no_evidence: false,
+      retrieval_count: 1,
+      latency_ms: 20,
+      generated_at: '2026-11-26T05:00:00Z',
+      provider: 'rules',
+    }
+    kb.stream.mockImplementationOnce(async (_payload, handlers: KbRagStreamHandlers = {}) => {
+      handlers.onDone?.(done)
+      return done
+    })
+
+    const user = userEvent.setup()
+    renderApp(<KbRagPanel />)
+
+    expect(screen.queryByText('POLICY RAG')).not.toBeInTheDocument()
+    expect(screen.queryByText('使用须知')).not.toBeInTheDocument()
+    expect(screen.getByTestId('kb-rag-hint')).toHaveTextContent(/12345/)
+
+    const targetQuestion = QUICK_POLICY_QUESTIONS[0]
+    const chip = screen.getByRole('button', { name: targetQuestion })
+    await user.click(chip)
+
+    await waitFor(() => {
+      expect(kb.stream).toHaveBeenCalledWith(
+        expect.objectContaining({ query: targetQuestion }),
+        expect.any(Object),
+        expect.any(AbortSignal),
+      )
+    })
+    expect(screen.getByRole('textbox', { name: '政策咨询问题' })).toHaveValue(targetQuestion)
+    expect(await screen.findByText('符合条件的就业困难人员可按规定申领社保补贴。')).toBeInTheDocument()
   })
 })

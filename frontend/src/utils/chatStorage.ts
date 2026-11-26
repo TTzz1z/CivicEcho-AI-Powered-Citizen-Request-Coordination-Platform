@@ -243,15 +243,59 @@ function conversationIndexKey(sender: string): string {
   return `${INDEX_PREFIX}${sender}`
 }
 
+/** Strip common Markdown syntax before creating sidebar titles or previews. */
+export function stripMarkdownForPreview(text: string): string {
+  if (!text) return ''
+  const withoutBlocks = text
+    .replace(/\r\n?/g, '\n')
+    .replace(/```[a-zA-Z0-9_-]*\s*/g, ' ')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+
+  const cleanedLines = withoutBlocks
+    .split('\n')
+    .map((line) => {
+      let s = line.trim()
+      if (!s) return ''
+      if (/^(?:[-*_]\s*){3,}$/.test(s)) return ''
+      // Strip nested blockquotes, ATX headings, and list prefixes (e.g. "## 1. 简明结论", "> - 条款").
+      for (let i = 0; i < 3; i += 1) {
+        const next = s
+          .replace(/^>\s*/, '')
+          .replace(/^#{1,6}\s+/, '')
+          .replace(/^#{1,6}(?=[^\s#])/, '')
+          .replace(/\s+#+\s*$/, '')
+          .replace(/^(?:[-*+•]|\d+[.)])\s+/, '')
+          .trim()
+        if (next === s) break
+        s = next
+      }
+      return s
+    })
+    .filter(Boolean)
+
+  return cleanedLines
+    .join(' ')
+    .replace(/`+([^`]+)`+/g, '$1')
+    .replace(/`+/g, '')
+    .replace(/(\*\*|__)(.*?)\1/g, '$2')
+    .replace(/(\*|_)(.*?)\1/g, '$2')
+    .replace(/~~(.*?)~~/g, '$1')
+    .replace(/\*\*|__/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 function titleFromMessages(messages: Array<{ side?: string; text?: string }>): string {
   const firstUser = messages.find((m) => m.side === 'user' && typeof m.text === 'string' && m.text.trim())
-  const text = (firstUser?.text || messages.find((m) => typeof m.text === 'string')?.text || '新会话').trim()
+  const raw = firstUser?.text || messages.find((m) => typeof m.text === 'string' && m.text.trim())?.text || ''
+  const text = stripMarkdownForPreview(raw) || '新会话'
   return text.length > 28 ? `${text.slice(0, 28)}…` : text
 }
 
 function previewFromMessages(messages: Array<{ text?: string }>): string {
   const last = [...messages].reverse().find((m) => typeof m.text === 'string' && m.text.trim())
-  const text = (last?.text || '').trim()
+  const text = stripMarkdownForPreview(last?.text || '')
   return text.length > 40 ? `${text.slice(0, 40)}…` : text
 }
 
@@ -291,6 +335,15 @@ export function loadConversationIndex(sender: string, ttlMs = CHAT_CACHE_TTL_MS)
   }
   const alive = env.data
     .filter((item) => item && typeof item.id === 'string' && !isExpired(item.updatedAt, ttlMs))
+    .map((item) => {
+      const cleanTitle = stripMarkdownForPreview(item.title || '') || '新会话'
+      const cleanPreview = item.preview ? stripMarkdownForPreview(item.preview) : undefined
+      return {
+        ...item,
+        title: cleanTitle.length > 28 ? `${cleanTitle.slice(0, 28)}…` : cleanTitle,
+        preview: cleanPreview && cleanPreview.length > 40 ? `${cleanPreview.slice(0, 40)}…` : cleanPreview,
+      }
+    })
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, MAX_CONVERSATIONS)
   if (alive.length !== env.data.length) {

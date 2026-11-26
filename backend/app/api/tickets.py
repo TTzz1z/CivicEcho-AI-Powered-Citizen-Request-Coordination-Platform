@@ -26,7 +26,8 @@ from ..services.ticket_service import TicketService
 from ..services.work_order_service import WorkOrderService
 from ..services.aftercare_service import AftercareService
 from .dependencies import (
-    get_current_principal, get_user_principal, require_anon_ticket_rate_limit, require_export_rate_limit,
+    get_current_principal, get_user_principal, require_anon_ticket_rate_limit,
+    require_batch_assign_rate_limit, require_export_rate_limit, require_user_ticket_rate_limit,
 )
 
 
@@ -58,6 +59,7 @@ def create_ticket(
     payload: TicketCreate,
     principal: Principal = Depends(get_current_principal),
     _: None = Depends(require_anon_ticket_rate_limit),
+    __: None = Depends(require_user_ticket_rate_limit),
     service: TicketService = Depends(get_service),
 ):
     if principal.kind == "service" and not (payload.creator_reference or "").strip():
@@ -70,6 +72,7 @@ def create_ticket(
 def batch_assign(
     payload: TicketBatchAssign,
     principal: Principal = Depends(get_user_principal),
+    _: None = Depends(require_batch_assign_rate_limit),
     service: TicketService = Depends(get_service),
 ):
     return SuccessResponse(data=service.batch_assign(payload, principal))

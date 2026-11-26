@@ -26,7 +26,7 @@ from .models import (
     NotificationModel, NotificationOutboxModel, TicketAttachmentModel, TicketModel, UserModel,
 )
 from .rate_limit import LoginRateLimiter
-from .repositories.aftercare import AftercareRepository
+from .repositories.aftercare import AftercareRepository, notify_user_channel
 from .storage import get_kb_object_storage, get_object_storage
 
 logger = logging.getLogger("worker")
@@ -289,6 +289,7 @@ def process_outbox(db) -> int:
         .with_for_update(skip_locked=True).limit(50)).all())
 
     delivered = 0
+    notified_users: set[int] = set()
     for item in items:
         parent = extract({"traceparent": item.traceparent}) if item.traceparent else None
         with tracer.start_as_current_span("outbox.deliver", context=parent, record_exception=False) as span:
@@ -316,6 +317,7 @@ def process_outbox(db) -> int:
                 db.flush()
                 savepoint.commit()
                 delivered += 1
+                notified_users.add(item.recipient_user_id)
             except Exception as exc:  # noqa: BLE001
                 span.set_status(StatusCode.ERROR)
                 if savepoint is not None:
@@ -329,6 +331,8 @@ def process_outbox(db) -> int:
                     backoff = min(2 ** item.retry_count * 30, 3600)
                     item.next_retry_at = now + timedelta(seconds=backoff)
                     logger.warning("outbox %s retry %d/%d, next in %ds", item.id, item.retry_count, item.max_retries, backoff)
+    if notified_users:
+        notify_user_channel(db, notified_users)
     db.commit()
     if delivered:
         logger.info("process_outbox delivered %d notifications", delivered)
@@ -427,7 +431,12 @@ def max_rate_limit_window_seconds(settings) -> int:
     return max(
         settings.login_rate_limit_window_seconds,
         settings.register_rate_limit_window_seconds,
+        settings.change_password_rate_limit_window_seconds,
         settings.anon_ticket_rate_limit_window_seconds,
+        settings.ticket_create_rate_limit_window_seconds,
+        settings.batch_assign_rate_limit_window_seconds,
+        settings.kb_admin_rate_limit_window_seconds,
+        settings.chat_rate_limit_window_seconds,
         settings.upload_rate_limit_window_seconds,
         settings.ai_rate_limit_window_seconds,
         settings.export_rate_limit_window_seconds,

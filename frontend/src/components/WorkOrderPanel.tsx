@@ -1,5 +1,5 @@
 import {
-  Alert, Button, Card, Collapse, Descriptions, Empty, Form, Input, Modal, Select, Space, Tag, Timeline, Typography, message,
+  Alert, App, Button, Card, Collapse, Descriptions, Empty, Form, Input, Modal, Select, Space, Tag, Timeline, Typography,
 } from 'antd'
 import {
   ApartmentOutlined, CheckCircleOutlined, RetweetOutlined, RollbackOutlined, TeamOutlined, UserSwitchOutlined,
@@ -43,6 +43,7 @@ const modeTitles:Record<Mode,string> = {
 const outcomes=[{value:'resolved',label:'已解决'},{value:'partially_resolved',label:'部分解决'},{value:'unresolved',label:'暂未解决'}]
 
 export function WorkOrderPanel({ticket,user,onChanged,collapseCompleted=false}:{ticket:TicketDetail;user:User;onChanged:()=>void;collapseCompleted?:boolean}){
+  const {message}=App.useApp()
   const [mode,setMode]=useState<Mode|null>(null)
   const [selected,setSelected]=useState<WorkOrder|null>(null)
   const [staffDepartment,setStaffDepartment]=useState<number|undefined>()

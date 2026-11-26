@@ -9,8 +9,13 @@ export function OperationsTrend({ points, timezone }: {
   points: Dashboard['intake_trend']
   timezone?: string
 }) {
+  const reducedMotion = typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const option = useMemo<EChartsOption>(() => ({
-    animation: false,
+    animation: !reducedMotion,
+    animationDuration: 350,
+    animationEasing: 'cubicOut',
     color: ['#2563eb'],
     grid: { left: 44, right: 16, top: 24, bottom: 32 },
     tooltip: { trigger: 'axis' },

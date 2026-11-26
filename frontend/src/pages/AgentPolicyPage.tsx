@@ -4,7 +4,6 @@ import { KbRagPanel } from '../components/KbRagPanel'
 export function AgentPolicyPage() {
   return (
     <KbRagPanel
-      eyebrow="AGENT POLICY ASSIST"
       title="政策辅助检索"
       description="查询已发布的政策与办事指南，查看回答引用的原文及有效日期，可按地区、领域、人群过滤检索范围。"
       enableFilters

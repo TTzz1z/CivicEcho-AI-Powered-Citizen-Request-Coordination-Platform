@@ -53,12 +53,13 @@ def test_requester_priority_is_only_a_hint_and_agent_confirms_sla():
     ticket = make_ticket(service, citizen)
     assert ticket.requested_priority == "major"
     assert ticket.priority == "normal"
+    intake_deadline = ticket.accept_due_at
     accepted = service.accept(ticket.ticket_id, 1, "坐席核实分类及紧急程度", agent, 3, "urgent")
     assert accepted.priority == "urgent"
     assert accepted.category_id == 3
     assert accepted.priority_confirmed_at is not None
-    # 紧急按分类默认时限的 50% 计算。
-    assert timedelta(minutes=29) <= accepted.accept_due_at - accepted.created_at <= timedelta(minutes=31)
+    # 受理承诺在登记时确定，紧急系数只改变本轮办理承诺。
+    assert accepted.accept_due_at == intake_deadline
     assert timedelta(hours=11, minutes=59) <= accepted.resolve_due_at - accepted.accepted_at <= timedelta(hours=12, minutes=1)
     assert {item[0] for item in audit.actions} >= {"accept_ticket", "confirm_ticket_triage"}
 

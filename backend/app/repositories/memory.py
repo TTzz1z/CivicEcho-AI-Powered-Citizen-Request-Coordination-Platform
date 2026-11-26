@@ -6,6 +6,8 @@ from threading import RLock
 from ..authorization import AuthorizationPolicy, Principal
 from ..models import TicketFeedbackModel, TicketModel, TicketStatusHistoryModel
 from ..schemas import TicketFilterQuery, TicketQuery
+from ..config import get_settings
+from ..sla import ticket_sla
 from .base import CreateResult, PageResult, TicketRepository
 
 
@@ -94,6 +96,13 @@ class InMemoryTicketRepository(TicketRepository):
             items = [x for x in items if x.assigned_department_id == principal.department_id]
         reverse = query.order == "desc"
         items.sort(key=lambda x: getattr(x, query.sort), reverse=reverse)
+        if query.sla_state:
+            now = datetime.now(timezone.utc)
+            hours = get_settings().worker_due_soon_hours
+            items = [item for item in items if (
+                ticket_sla(item, now, hours)[2] if query.sla_state == "completed_late"
+                else ticket_sla(item, now, hours)[1] == query.sla_state
+            )]
         return items
 
     def list(self, query: TicketQuery, principal: Principal) -> PageResult:

@@ -6,8 +6,10 @@ from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.dialects.postgresql import insert
 
-from ..authorization import Principal
-from ..models import AppealModel, FollowUpTaskModel, NotificationModel, PhoneFollowUpRecordModel, TicketModel, WorkOrderModel
+from ..authorization import AuthorizationPolicy, Principal
+from ..config import get_settings
+from ..sla import sla_filter
+from ..models import AppealModel, FollowUpTaskModel, NotificationModel, PhoneFollowUpRecordModel, TicketModel
 
 logger = logging.getLogger(__name__)
 NOTIFICATION_PG_CHANNEL = "civicecho_notifications"
@@ -211,59 +213,64 @@ class AftercareRepository:
             AppealModel.status.in_(("submitted", "approved", "reprocessing")),
         ).order_by(AppealModel.sequence.desc()))
 
+    def _follow_up_scope(self, statement, principal: Principal):
+        return statement if principal.role in {"agent", "admin"} else statement.where(False)
+
     def list_follow_ups(self, principal: Principal, page: int, page_size: int, status: str | None):
-        statement = select(FollowUpTaskModel).options(
+        statement = self._follow_up_scope(select(FollowUpTaskModel).options(
             selectinload(FollowUpTaskModel.records).selectinload(PhoneFollowUpRecordModel.caller),
             selectinload(FollowUpTaskModel.assignee),
-        )
-        if principal.role not in {"agent", "admin"}:
-            statement = statement.where(False)
+        ), principal)
         if status:
-            statement = statement.where(FollowUpTaskModel.status == status)
+            statement = statement.where(FollowUpTaskModel.status.in_(status.split(",")))
         total = int(self.db.scalar(select(func.count()).select_from(statement.subquery())) or 0)
-        items = list(self.db.scalars(statement.order_by(FollowUpTaskModel.due_at, FollowUpTaskModel.created_at)
+        items = list(self.db.scalars(statement.order_by(FollowUpTaskModel.due_at, FollowUpTaskModel.created_at, FollowUpTaskModel.id)
                                      .offset((page - 1) * page_size).limit(page_size)).unique().all())
         return items, total
 
-    def list_appeals(self, principal: Principal, page: int, page_size: int, status: str | None):
-        statement = select(AppealModel).options(
-            selectinload(AppealModel.citizen), selectinload(AppealModel.reviewer)
-        )
+    def _appeal_scope(self, statement, principal: Principal):
         if principal.role == "citizen":
             statement = statement.where(AppealModel.citizen_user_id == principal.user_id)
         elif principal.role == "department_staff":
-            statement = statement.join(TicketModel, TicketModel.ticket_id == AppealModel.ticket_id).where(
-                or_(
-                    TicketModel.assigned_department_id == principal.department_id,
-                    AppealModel.ticket_id.in_(select(WorkOrderModel.ticket_id).where(WorkOrderModel.department_id == principal.department_id)),
-                )
-            )
+            if principal.department_id is None:
+                return statement.where(False)
+            tickets = AuthorizationPolicy.apply_query_scope(select(TicketModel.ticket_id), principal)
+            statement = statement.where(AppealModel.ticket_id.in_(tickets))
         elif principal.role not in {"agent", "admin"}:
             statement = statement.where(False)
+        return statement
+
+    def summary(self, principal: Principal):
+        appeals = self._appeal_scope(
+            select(AppealModel.status, func.count()).group_by(AppealModel.status), principal,
+        )
+        follow_ups = self._follow_up_scope(
+            select(FollowUpTaskModel.status, func.count()).group_by(FollowUpTaskModel.status), principal,
+        )
+        return dict(self.db.execute(appeals).all()), dict(self.db.execute(follow_ups).all())
+
+    def list_appeals(self, principal: Principal, page: int, page_size: int, status: str | None):
+        statement = self._appeal_scope(select(AppealModel).options(
+            selectinload(AppealModel.citizen), selectinload(AppealModel.reviewer)
+        ), principal)
         if status:
-            statement = statement.where(AppealModel.status == status)
+            statement = statement.where(AppealModel.status.in_(status.split(",")))
         total = int(self.db.scalar(select(func.count()).select_from(statement.subquery())) or 0)
         items = list(self.db.scalars(statement.order_by(AppealModel.created_at.desc(), AppealModel.appeal_no.desc())
                                      .offset((page - 1) * page_size).limit(page_size)).unique().all())
         return items, total
 
-    def _sla_tickets(self, matches) -> list[TicketModel]:
-        return list(self.db.scalars(select(TicketModel).where(
-            TicketModel.sla_paused_at.is_(None),
-            or_(
-                (TicketModel.status == "pending") & matches(TicketModel.accept_due_at),
-                TicketModel.status.in_(("accepted", "assigned", "processing")) & matches(TicketModel.resolve_due_at),
-            ),
-        )).all())
+    def _sla_tickets(self, state, now, due_soon_hours) -> list[TicketModel]:
+        return list(self.db.scalars(select(TicketModel).where(sla_filter(state, now, due_soon_hours))).all())
 
     def due_soon_tickets(self, threshold: datetime, *, now: datetime | None = None) -> list[TicketModel]:
         now = now or datetime.now(timezone.utc)
-        return self._sla_tickets(lambda deadline: deadline.between(now, threshold))
+        return self._sla_tickets("due_soon", now, (threshold - now).total_seconds() / 3600)
 
     def overdue_tickets(self, *, now: datetime | None = None) -> list[TicketModel]:
         """Return tickets whose SLA deadline has already passed (P0-G escalation)."""
         now = now or datetime.now(timezone.utc)
-        return self._sla_tickets(lambda deadline: deadline < now)
+        return self._sla_tickets("overdue", now, get_settings().worker_due_soon_hours)
 
     def commit(self) -> None:
         self.db.commit()

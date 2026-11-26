@@ -1,6 +1,6 @@
 # CivicEcho v2 工程实施基线
 
-> Alembic head **`0033`**。四端使用 React 18.3、TypeScript、Vite 和 Ant Design 6。
+> Alembic head **`0038`**。四端使用 React 18.3、TypeScript、Vite 和 Ant Design 6。
 
 ## 系统架构图
 

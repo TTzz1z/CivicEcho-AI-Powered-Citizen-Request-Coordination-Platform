@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from .incidents import active_link, reviewed_incident_result
+from .ticket_rounds import save_round
 from ..authorization import AuthorizationPolicy, Principal
 from ..errors import BusinessError, PermissionDenied, TicketNotFound, VersionConflict
 from ..models import TicketStatusHistoryModel, WorkOrderModel
@@ -105,7 +107,14 @@ class WorkOrderService:
         ticket = self._ticket(ticket_id, principal)
         return [self._present(item, citizen_view=principal.role == "citizen",
                               published=ticket.status in {"resolved", "closed"})
-                for item in self.repository.list_for_ticket(ticket_id)]
+                for item in self.visible_ticket_orders(ticket, principal)]
+
+    def visible_ticket_orders(self, ticket, principal):
+        orders = self.repository.list_for_ticket(ticket.ticket_id)
+        if principal.role == "department_staff" and any(link.unlinked_at is None for link in ticket.incident_links):
+            return [item for item in orders
+                    if item.department_id == principal.department_id and item.verification_incident_id]
+        return orders
 
     def create(self, ticket_id: str, version: int, task_type: str, department_id: int,
                assignee_user_id: int | None, instructions: str, principal: Principal) -> WorkOrderRead:
@@ -113,6 +122,8 @@ class WorkOrderService:
             raise PermissionDenied("只有坐席或管理员可以创建部门任务")
         ticket = self._ticket(ticket_id, principal, lock=True)
         self._require_open_ticket(ticket)
+        if active_link(self.repository.db, ticket.ticket_id):
+            raise BusinessError("INCIDENT_MANAGED_TICKET", "共同处置的部门任务由事件或个体核实命令创建", 409)
         if ticket.version != version:
             raise VersionConflict()
         if ticket.status not in {"accepted", "assigned", "processing"}:
@@ -132,6 +143,7 @@ class WorkOrderService:
             id=str(uuid4()), work_order_no=f"{ticket.ticket_id}-{type_code}-{suffix}", ticket_id=ticket.ticket_id,
             task_type=task_type, status="pending", department_id=department_id,
             assignee_user_id=assignee_user_id, instructions=instructions.strip(), created_by_user_id=principal.user_id,
+            due_at=ticket.resolve_due_at,
         )
         self.repository.add(item, principal.user_id, "create", instructions.strip())
         previous = ticket.status
@@ -265,7 +277,8 @@ class WorkOrderService:
             ticket_id=item.ticket_id, task_type=item.task_type, status="pending",
             department_id=target_department_id, assignee_user_id=assignee_user_id,
             instructions=f"由 {item.department.name} 转派：{remark.strip()}", source_work_order_id=item.id,
-            created_by_user_id=principal.user_id,
+            created_by_user_id=principal.user_id, verification_incident_id=item.verification_incident_id,
+            due_at=item.due_at,
         )
         self.repository.add(successor, principal.user_id, "transfer_in", successor.instructions)
         if item.task_type == "primary":
@@ -331,6 +344,8 @@ class WorkOrderService:
         agent calls review_and_resolve (or admin fallback).
         """
         ticket = self._ticket(ticket_id, principal, lock=True)
+        if active_link(self.repository.db, ticket.ticket_id):
+            raise BusinessError("INCIDENT_MANAGED_TICKET", "共同事件须先签认，再逐单核对", 409)
         orders = [x for x in self.repository.list_for_ticket(ticket_id) if x.status not in {"returned", "transferred", "cancelled"}]
         primary = next((x for x in orders if x.task_type == "primary"), None)
         if principal.role != "admin" and not (
@@ -391,7 +406,8 @@ class WorkOrderService:
                                 {"current_collaboration_status": ticket.collaboration_status})
         orders = [x for x in self.repository.list_for_ticket(ticket_id) if x.status not in {"returned", "transferred", "cancelled"}]
         primary = next((x for x in orders if x.task_type == "primary"), None)
-        if not primary:
+        shared_result = reviewed_incident_result(self.repository.db, ticket)
+        if not primary and shared_result is None:
             raise BusinessError("PRIMARY_WORK_ORDER_REQUIRED", "缺少主办任务，无法审核办结", 409)
         now = datetime.now(timezone.utc)
         previous = ticket.status
@@ -406,8 +422,9 @@ class WorkOrderService:
         ticket.review_draft = None
         ticket.resolved_at = now
         ticket.version += 1
-        primary.completed_at = now
-        primary.version += 1
+        if primary:
+            primary.completed_at = now
+            primary.version += 1
         self.repository.db.add(TicketStatusHistoryModel(
             ticket_id=ticket.ticket_id, operator_user_id=principal.user_id, operation_type="review_resolve",
             content=f"坐席审核通过并办结：{payload.public_reply}",
@@ -415,8 +432,13 @@ class WorkOrderService:
             remark=payload.remark, visibility="public",
         ))
         try:
+            record = save_round(self.repository.db, ticket)
+            if shared_result is not None:
+                record.reply = {**record.reply, "incident_id": shared_result.incident_id,
+                                "incident_result_version": shared_result.version}
             self.audit.log(principal, "review_and_resolve", resource_type="ticket", resource_id=ticket.ticket_id,
-                       details={"work_order_count": len(orders)},
+                       details={"work_order_count": len(orders),
+                                "incident_result_version": shared_result.version if shared_result else None},
                        commit=False)
             if self.aftercare:
                 self.aftercare.enqueue("resolved", ticket, principal=principal)

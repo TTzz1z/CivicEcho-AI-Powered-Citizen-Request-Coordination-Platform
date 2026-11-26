@@ -10,6 +10,7 @@ from ..authorization import AuthorizationPolicy, Principal
 from ..config import get_settings
 from ..models import CategoryModel, TicketFeedbackModel, TicketModel, TicketStatusHistoryModel, WorkOrderHistoryModel, WorkOrderModel
 from ..schemas import TicketFilterQuery, TicketQuery
+from ..sla import sla_filter
 from .base import CreateResult, PageResult, TicketRepository
 
 
@@ -105,21 +106,9 @@ class PostgreSQLTicketRepository(TicketRepository):
                 and_(TicketModel.collaboration_status == "in_progress", TicketModel.work_orders.any(reviewer_return)),
             ))
         if query.sla_state:
-            now = func.now()
-            deadline = case((TicketModel.status == "pending", TicketModel.accept_due_at), else_=TicketModel.resolve_due_at)
-            is_open = TicketModel.status.in_(("pending", "accepted", "assigned", "processing"))
-            threshold = now + timedelta(hours=get_settings().worker_due_soon_hours)
-            if query.sla_state == "paused":
-                statement = statement.where(is_open, TicketModel.sla_paused_at.is_not(None))
-            elif query.sla_state == "overdue":
-                statement = statement.where(is_open, TicketModel.sla_paused_at.is_(None), deadline < now)
-            elif query.sla_state == "due_soon":
-                statement = statement.where(is_open, TicketModel.sla_paused_at.is_(None), deadline.between(now, threshold))
-            else:
-                statement = statement.where(or_(
-                    ~is_open,
-                    and_(TicketModel.sla_paused_at.is_(None), or_(deadline.is_(None), deadline > threshold)),
-                ))
+            statement = statement.where(sla_filter(
+                query.sla_state, func.now(), get_settings().worker_due_soon_hours,
+            ))
         return statement
 
     def list(self, query: TicketQuery, principal: Principal) -> PageResult:

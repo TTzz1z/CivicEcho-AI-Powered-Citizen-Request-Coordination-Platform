@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Optional
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -138,6 +138,7 @@ class TicketModel(Base):
     work_orders: Mapped[list["WorkOrderModel"]] = relationship(back_populates="ticket", cascade="all, delete-orphan")
     notifications: Mapped[list["NotificationModel"]] = relationship(back_populates="ticket", cascade="all, delete-orphan")
     follow_up_tasks: Mapped[list["FollowUpTaskModel"]] = relationship(back_populates="ticket", cascade="all, delete-orphan")
+    incident_links: Mapped[list["IncidentLinkModel"]] = relationship(passive_deletes=True)
     appeals: Mapped[list["AppealModel"]] = relationship(back_populates="ticket", cascade="all, delete-orphan")
     ai_suggestions: Mapped[list["AiSuggestionModel"]] = relationship(back_populates="ticket", cascade="all, delete-orphan")
     department: Mapped[Optional[DepartmentModel]] = relationship(foreign_keys=[assigned_department_id])
@@ -164,6 +165,126 @@ class TicketModel(Base):
     )
 
 
+class SlaCalendarModel(Base):
+    __tablename__ = "sla_calendars"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    weekly: Mapped[dict] = mapped_column(JSON, nullable=False)
+    overrides: Mapped[dict] = mapped_column(JSON, nullable=False)
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TicketRoundModel(Base):
+    __tablename__ = "ticket_rounds"
+
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.ticket_id", ondelete="CASCADE"), primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    calendar_id: Mapped[Optional[int]] = mapped_column(ForeignKey("sla_calendars.id", ondelete="RESTRICT"))
+    accept_calendar_id: Mapped[Optional[int]] = mapped_column(ForeignKey("sla_calendars.id", ondelete="RESTRICT"))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    accept_due_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    initial_resolve_due_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    resolve_due_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    final_status: Mapped[Optional[str]] = mapped_column(String(32))
+    pauses: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    reply: Mapped[Optional[dict]] = mapped_column(JSON)
+    legacy: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    __table_args__ = (Index("uq_ticket_round_open", "ticket_id", unique=True,
+                            postgresql_where=finished_at.is_(None)),)
+
+
+class IncidentModel(Base):
+    __tablename__ = "incidents"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    location: Mapped[str] = mapped_column(String(500), nullable=False)
+    place_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    category_id: Mapped[int] = mapped_column(ForeignKey("categories.id", ondelete="RESTRICT"))
+    recurrence_of_id: Mapped[Optional[str]] = mapped_column(ForeignKey("incidents.id", ondelete="RESTRICT"))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    status: Mapped[str] = mapped_column(String(24), default="awaiting_dispatch")
+    round_number: Mapped[int] = mapped_column(Integer, default=1)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    __table_args__ = (
+        Index("ix_incidents_category_place_time", "category_id", "place_key", "occurred_at"),
+        Index("ix_incidents_recurrence", "recurrence_of_id"),
+    )
+
+
+class IncidentLinkModel(Base):
+    __tablename__ = "incident_links"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    incident_id: Mapped[str] = mapped_column(ForeignKey("incidents.id", ondelete="RESTRICT"))
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.ticket_id", ondelete="CASCADE"))
+    linked_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    reason: Mapped[str] = mapped_column(Text)
+    unlinked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    unlink_reason: Mapped[Optional[str]] = mapped_column(Text)
+    __table_args__ = (
+        Index("uq_incident_active_ticket", "ticket_id", unique=True, postgresql_where=unlinked_at.is_(None)),
+        Index("ix_incident_links_incident", "incident_id", "unlinked_at"),
+    )
+
+
+class IncidentResultModel(Base):
+    __tablename__ = "incident_results"
+
+    incident_id: Mapped[str] = mapped_column(ForeignKey("incidents.id", ondelete="RESTRICT"), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    round_number: Mapped[int] = mapped_column(Integer)
+    public_facts: Mapped[str] = mapped_column(Text)
+    confirmed_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class IncidentCommandModel(Base):
+    __tablename__ = "incident_commands"
+
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    operation: Mapped[str] = mapped_column(String(64), primary_key=True)
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    request_hash: Mapped[str] = mapped_column(String(64))
+    response: Mapped[dict] = mapped_column(JSON)
+
+
+class InitiativeModel(Base):
+    __tablename__ = "initiatives"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    category_id: Mapped[int] = mapped_column(ForeignKey("categories.id", ondelete="RESTRICT"))
+    place_key: Mapped[str] = mapped_column(String(500))
+    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id", ondelete="RESTRICT"))
+    owner_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    baseline_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    baseline_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    review_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    implemented_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    measures: Mapped[Optional[str]] = mapped_column(Text)
+    conclusion: Mapped[Optional[str]] = mapped_column(Text)
+    review_snapshot: Mapped[Optional[dict]] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(16), default="draft")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (Index("ix_initiatives_department_status", "department_id", "status"),)
+
+
+class InitiativeIncidentModel(Base):
+    __tablename__ = "initiative_incidents"
+
+    initiative_id: Mapped[str] = mapped_column(ForeignKey("initiatives.id", ondelete="CASCADE"), primary_key=True)
+    incident_id: Mapped[str] = mapped_column(ForeignKey("incidents.id", ondelete="RESTRICT"), primary_key=True)
+    linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (Index("ix_initiative_incidents_incident", "incident_id"),)
+
+
 class WorkOrderModel(Base):
     """A department-owned handling task under a citizen request master ticket."""
 
@@ -171,7 +292,11 @@ class WorkOrderModel(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     work_order_no: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
-    ticket_id: Mapped[str] = mapped_column(String(32), ForeignKey("tickets.ticket_id", ondelete="CASCADE"), nullable=False)
+    ticket_id: Mapped[Optional[str]] = mapped_column(String(32), ForeignKey("tickets.ticket_id", ondelete="CASCADE"))
+    incident_id: Mapped[Optional[str]] = mapped_column(ForeignKey("incidents.id", ondelete="RESTRICT"))
+    incident_round: Mapped[Optional[int]] = mapped_column(Integer)
+    verification_incident_id: Mapped[Optional[str]] = mapped_column(ForeignKey("incidents.id", ondelete="RESTRICT"))
+    due_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     task_type: Mapped[str] = mapped_column(String(16), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
     department_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("departments.id", ondelete="RESTRICT"), nullable=False)
@@ -192,12 +317,28 @@ class WorkOrderModel(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 
-    ticket: Mapped[TicketModel] = relationship(back_populates="work_orders")
+    ticket: Mapped[Optional[TicketModel]] = relationship(back_populates="work_orders")
     department: Mapped[DepartmentModel] = relationship(foreign_keys=[department_id])
     assignee: Mapped[Optional[UserModel]] = relationship(foreign_keys=[assignee_user_id])
     history: Mapped[list["WorkOrderHistoryModel"]] = relationship(back_populates="work_order", cascade="all, delete-orphan")
 
     __table_args__ = (
+        CheckConstraint(
+            "(ticket_id IS NOT NULL AND incident_id IS NULL AND incident_round IS NULL) OR "
+            "(ticket_id IS NULL AND incident_id IS NOT NULL AND incident_round IS NOT NULL)",
+            name="ck_work_orders_exact_owner",
+        ),
+        CheckConstraint(
+            "verification_incident_id IS NULL OR (ticket_id IS NOT NULL AND task_type = 'review')",
+            name="ck_work_orders_verification_owner",
+        ),
+        Index("ix_work_orders_verification_incident", "verification_incident_id"),
+        Index("ix_work_orders_incident_round", "incident_id", "incident_round"),
+        Index("uq_work_orders_incident_primary", "incident_id", "incident_round", unique=True,
+              postgresql_where=(task_type == "primary") & status.in_(("pending", "processing", "submitted")) & incident_id.is_not(None)),
+        Index("uq_work_orders_ticket_primary", "ticket_id", unique=True,
+              postgresql_where=(task_type == "primary") & status.in_(("pending", "processing", "submitted"))
+              & ticket_id.is_not(None) & completed_at.is_(None)),
         Index("ix_work_orders_ticket_status", "ticket_id", "status"),
         Index("ix_work_orders_department_status", "department_id", "status"),
         Index("ix_work_orders_assignee_status", "assignee_user_id", "status"),

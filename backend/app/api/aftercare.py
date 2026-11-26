@@ -6,7 +6,7 @@ from ..database import get_db
 from ..repositories.aftercare import AftercareRepository, NotificationRepository
 from ..repositories.identity import AuditRepository
 from ..schemas import (
-    AppealCreate, AppealList, AppealRead, AppealReview, FollowUpTaskList,
+    AftercareSummary, AppealCreate, AppealList, AppealRead, AppealReview, FollowUpTaskList,
     FollowUpTaskRead, PhoneFollowUpCreate, SuccessResponse,
 )
 from ..services.aftercare_service import AftercareService
@@ -18,6 +18,13 @@ router = APIRouter(prefix="/api/v1", tags=["aftercare"])
 
 def get_service(db: Session = Depends(get_db)) -> AftercareService:
     return AftercareService(AftercareRepository(db), NotificationRepository(db), AuditRepository(db))
+
+
+@router.get("/aftercare/summary", response_model=SuccessResponse[AftercareSummary])
+def aftercare_summary(
+    principal: Principal = Depends(get_user_principal), service: AftercareService = Depends(get_service),
+):
+    return SuccessResponse(data=service.summary(principal))
 
 
 @router.get("/follow-ups", response_model=SuccessResponse[FollowUpTaskList], response_model_exclude_none=True)

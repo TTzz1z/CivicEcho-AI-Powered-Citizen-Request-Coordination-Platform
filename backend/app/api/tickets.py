@@ -102,7 +102,7 @@ def export_tickets(
             item.department_name or "",
             item.assignee_name or "",
             item.creator_name or "",
-            item.sla_state,
+            "completed_late" if item.completed_late else item.sla_state,
             "是" if item.is_overdue else "否",
             item.resolution_summary or "",
             item.resolution_outcome or "",

@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+from math import ceil
 import sys
 from pathlib import Path
 
@@ -153,6 +154,10 @@ def _aggregate_overall(roles_report: dict[str, dict]) -> dict:
         ):
             label += "_rate"
         metrics[label] = round(sum(values) / len(values), 3) if values else None
+    for key in ("latency_ms", "first_delta_ms"):
+        timings = sorted(row[key] for row in all_runs if row.get(key) is not None and not row.get("error"))
+        metrics[f"{key}_p95"] = timings[ceil(len(timings) * 0.95) - 1] if timings else None
+        metrics[f"{key}_samples"] = len(timings)
     metrics["failed_cases"] = sum(bool(row.get("error")) for row in all_runs)
     metrics["extractive_source_match_scored"] = sum(
         row.get("extractive_source_match") is not None for row in all_runs
@@ -189,6 +194,36 @@ def load_golden(db, doc_ids):
     return len(dataset["cases"])
 
 
+def compare_reports(baseline, candidate):
+    for setting in ("dataset_sha256", "corpus", "mode", "stream"):
+        if baseline.get(setting) != candidate.get(setting):
+            raise ValueError(f"Evaluation reports use different {setting}")
+
+    def keyed(report):
+        rows = {}
+        for role, group in report["roles"].items():
+            for run in group["runs"]:
+                key = (role, run["title"])
+                if key in rows:
+                    raise ValueError(f"Duplicate evaluation case {key}")
+                rows[key] = run
+        return rows
+
+    before, after = keyed(baseline), keyed(candidate)
+    if not before or before.keys() != after.keys():
+        raise ValueError("Evaluation reports must have the same nonempty role/case set")
+    fields = ("retrieval_hit", "citation_correct", "citation_precision", "refusal_correct", "permission_isolated",
+              "expired_policy_blocked", "reviewed_faithfulness", "first_delta_ms", "latency_ms", "error")
+    changes = []
+    for role, title in sorted(before):
+        left, right = before[role, title], after[role, title]
+        delta = {field: {"before": left.get(field), "after": right.get(field)}
+                 for field in fields if left.get(field) != right.get(field)}
+        if delta:
+            changes.append({"role": role, "case": title, "changes": delta})
+    return {"cases": len(before), "changed_cases": changes, "baseline": baseline["overall"], "candidate": candidate["overall"]}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True, type=Path)
@@ -197,7 +232,17 @@ def main():
     parser.add_argument("--corpus", choices=("golden", "all"), default="golden", help="Eval corpus: golden (92) or all (99 incl. seed cases)")
     parser.add_argument("--sample", type=int, default=None, help="Run deterministic stratified representative sample of N cases (e.g. 15)")
     parser.add_argument("--case-ids", type=str, default=None, help="Comma-separated list of eval case IDs to run")
+    parser.add_argument("--stream", action="store_true", help="Measure first emitted answer delta")
+    parser.add_argument("--compare", nargs=2, type=Path, metavar=("BASELINE", "CANDIDATE"))
     args = parser.parse_args()
+    if args.compare:
+        try:
+            report = compare_reports(*(json.loads(path.read_text(encoding="utf-8")) for path in args.compare))
+        except ValueError as exc:
+            parser.error(str(exc))
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        return
     if args.offline:
         # This is a dedicated CLI process, so clearing its cached client keys
         # cannot affect the application server or bypass its admission limits.
@@ -230,14 +275,14 @@ def main():
                 Principal("user", role="admin"),
                 role=role,
                 golden_only=golden_only,
-                case_ids=selected_case_ids,
+                case_ids=selected_case_ids, stream=args.stream,
             )
             for role in ("citizen", "department_staff")
         }
         report = {
             "dataset": dataset["version"], "dataset_sha256": hashlib.sha256(dataset_bytes).hexdigest(),
             "mode": "offline" if args.offline else "configured",
-            "corpus": args.corpus,
+            "corpus": args.corpus, "stream": args.stream,
             "selected_case_ids": selected_case_ids,
             "provenance": dataset.get("provenance"), "prompt": RAG_PROMPT_VERSION, "retrieval": RETRIEVAL_VERSION,
             "response_schema": RESPONSE_SCHEMA_VERSION, "embedding_version": EMBEDDING_VERSION,

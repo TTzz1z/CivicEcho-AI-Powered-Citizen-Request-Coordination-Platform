@@ -278,7 +278,7 @@ test('320px 和 390px 可展示极长标题、文号及文件名且无横向溢�
 
     await page.goto(`/agent/tickets/${ticket.ticket_id}`)
     await page.getByText('附件材料', { exact: true }).click()
-    await expect(page.getByText(longFilename, { exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: longFilename })).toBeVisible()
     await expectNoHorizontalOverflow(page, width)
   }
 })

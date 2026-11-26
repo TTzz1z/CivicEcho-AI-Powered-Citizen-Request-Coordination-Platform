@@ -8,9 +8,9 @@ AI 提供带来源引用的政策答复、工单草稿和办件建议（全程 `
 
 | 维度 | 实测结果 | 详细证据 |
 | --- | --- | --- |
-| 数据库与迁移 | PostgreSQL 16 + `pgvector` HNSW + `pg_trgm` GIN，Alembic **`0033 (head)`**（无模型漂移） | [数据库设计](docs/database-design.md) |
-| 后端回归与静态门禁 | 隔离库 **`287 passed`**（`0 failed`，2 项可选外部集成跳过），全仓 `ruff` **0 errors**，`pip-audit` **0 漏洞** | [测试门禁](docs/TESTING.md) |
-| 前端工程与体积 | TypeScript **0 errors**，Vitest **`122 passed`**（29 文件），`npm audit` **0 漏洞**；入口 JS **`172.58 kB`**（gzip 57.9 kB，远低于 450 kB，0 循环分包），`VITE_DEMO_MODE=false` **零演示字样泄露** | [测试门禁](docs/TESTING.md) · [浏览器验收](docs/TEST_READY.md) |
+| 数据库与迁移 | PostgreSQL 16 + `pgvector` HNSW + `pg_trgm` GIN，Alembic **`0038 (head)`**（无模型漂移） | [数据库设计](docs/database-design.md) |
+| 后端回归与静态门禁 | 隔离 PostgreSQL 上 pytest **299 项通过**，CI 的 Ruff 静态规则通过，`alembic check` 无差异 | [后端工作流与验收](docs/BACKEND_WORKFLOW.md) |
+| 前端回归 | TypeScript 类型检查通过，Vitest **126 项通过**，Chromium E2E **73 项通过**，含 `VITE_DEMO_MODE=false` 的生产入口检查 | [测试门禁](docs/TESTING.md) · [浏览器验收](docs/TEST_READY.md) |
 | 知识库与真模型评测 | 已发布向量 **67/67**；15 题真模型评测（DeepSeek + SiliconFlow）检索命中率 **90.0%**、引用正确率 **86.7%**、拒答正确率 **93.3%**；99 题离线零异常 | [RAG 评测](docs/RAG_EVALUATION.md) |
 | 容量与准生产演练 | 1,200 工单 / 1,200 分块 1,200 次采样全 200（单并发 p95 **11.5–37.0 ms**）；7 服务隔离生产栈（Caddy + SeaweedFS + ClamAV）HTTPS、`/docs` 404、EICAR 422 拦截及损坏备份拦截恢复全通过 | [容量基线](docs/PERFORMANCE_BASELINE.md) · [生产演练](docs/PRODUCTION_ACCEPTANCE.md) |
 
@@ -75,11 +75,11 @@ notepad .env
 ## 技术栈与部署
 
 - **前端**使用 React 18、TypeScript、Ant Design 6 与按需注册的 ECharts/PDF.js，Nginx 提供页面、安全响应头与 SSE 无缓冲反代。
-- **后端**使用 FastAPI 处理工单、权限、受控反代真实 IP 限流与 AI 对话。PostgreSQL 16 保存业务记录与知识索引，`pgvector` 和 `pg_trgm` 支持混合检索，Alembic 管理数据库迁移（当前 `0033`）。
+- **后端**使用 FastAPI 处理工单、权限、受控反代真实 IP 限流与 AI 对话。PostgreSQL 16 保存业务记录与知识索引，`pgvector` 和 `pg_trgm` 支持混合检索，Alembic 管理数据库迁移（当前 `0038`）。
 - **异步处理**由 Worker 跟踪办理时限并投递通知。前端通过 PostgreSQL `LISTEN/NOTIFY` 驱动的 SSE 接收实时通知与 AI 增量答复。
 - **对象存储与安全**方面，演示环境使用固定摘要的 GHCR MinIO 镜像；生产配置使用 Caddy（自动 HTTPS + HSTS + SSE `flush_interval -1` + `/docs`/`/metrics` 404 拦截）、SeaweedFS 和 ClamAV，强制关闭演示入口和 API 文档。
 
-运行配置与联合备份恢复步骤见 [部署指南](docs/DEPLOYMENT.md)。自动化门禁由 [GitHub Actions 工作流](.github/workflows/ci.yml) 运行。
+共同处置、逐单答复、治理复查与本地验收见 [后端工作流](docs/BACKEND_WORKFLOW.md)。运行配置与联合备份恢复步骤见 [部署指南](docs/DEPLOYMENT.md)。自动化门禁由 [GitHub Actions 工作流](.github/workflows/ci.yml) 运行。
 
 ## 许可证
 

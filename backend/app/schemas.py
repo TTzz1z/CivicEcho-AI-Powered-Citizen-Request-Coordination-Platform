@@ -337,6 +337,7 @@ class TicketStatusUpdate(BaseModel):
 
 
 class TicketRead(BaseModel):
+    completed_late: bool = False
     model_config = ConfigDict(from_attributes=True)
 
     ticket_id: str
@@ -439,10 +440,13 @@ class WorkOrderHistoryRead(BaseModel):
 
 class WorkOrderRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+    incident_id: str | None = None
+    incident_round: int | None = None
+    due_at: datetime | None = None
 
     id: str
     work_order_no: str
-    ticket_id: str
+    ticket_id: str | None
     task_type: str
     status: str
     department_id: int
@@ -472,7 +476,26 @@ class TicketLifecycleEvent(BaseModel):
     handling_round: Optional[int] = None
 
 
+class TicketRoundRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    number: int
+    calendar_id: int | None
+    accept_calendar_id: int | None
+    started_at: datetime
+    accept_due_at: datetime | None
+    initial_resolve_due_at: datetime | None
+    resolve_due_at: datetime | None
+    finished_at: datetime | None
+    final_status: str | None
+    reply: dict | None
+    legacy: bool
+
+
 class TicketDetail(TicketRead):
+    incident: dict | None = None
+    rounds: list[TicketRoundRead] = Field(default_factory=list)
+    sla_pauses: list[dict] = Field(default_factory=list)
     review_draft: Optional[TicketResolutionDraft] = None
     aftercare_events: list[TicketLifecycleEvent] = Field(default_factory=list)
     history: list[TicketStatusHistoryRead] = Field(default_factory=list)
@@ -622,13 +645,18 @@ class AppealList(BaseModel):
     total: int
 
 
+class AftercareSummary(BaseModel):
+    appeals_by_status: dict[str, int]
+    follow_ups_by_status: dict[str, int]
+
+
 class TicketFilterQuery(BaseModel):
     status: Optional[str] = None
     request_type: Optional[str] = None
     department_id: Optional[int] = Field(default=None, gt=0)
     category_id: Optional[int] = Field(default=None, gt=0)
     priority: Optional[str] = None
-    sla_state: Optional[Literal["on_track", "due_soon", "overdue", "paused"]] = None
+    sla_state: Optional[Literal["on_track", "due_soon", "overdue", "paused", "completed_late"]] = None
     work_queue: Optional[Literal["awaiting_review", "returned"]] = None
     created_from: Optional[datetime] = None
     created_to: Optional[datetime] = None
@@ -973,6 +1001,7 @@ class DashboardTrendPoint(BaseModel):
 
 
 class DashboardData(BaseModel):
+    sla_history: dict[str, int] = Field(default_factory=dict)
     metrics: list[DashboardMetric]
     status_distribution: list[DashboardSlice]
     request_type_distribution: list[DashboardSlice]

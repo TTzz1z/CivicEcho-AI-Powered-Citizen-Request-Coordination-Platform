@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     malware_scan_require_clean: bool = False
     database_connect_timeout_seconds: int = 5
     allow_citizen_self_register: bool = True
+    incident_creation_enabled: bool = True
     login_rate_limit_attempts: int = Field(default=5, ge=1)
     login_rate_limit_window_seconds: int = Field(default=60, ge=1)
     register_rate_limit_attempts: int = Field(default=10, ge=1)

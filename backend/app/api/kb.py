@@ -576,14 +576,30 @@ def list_chunks(
 # File download
 # ============================================================================
 
+class ReviewedOcrRequest(BaseModel):
+    pages: dict[int, str] = Field(default_factory=dict, max_length=400)
+    blank_pages: list[int] = Field(default_factory=list, max_length=400)
+
+
+@router.post("/documents/{doc_id}/ocr-review", response_model=SuccessResponse[dict])
+def review_ocr_pages(
+    doc_id: int, payload: ReviewedOcrRequest,
+    principal: Principal = Depends(get_user_principal),
+    _: None = Depends(require_kb_admin_rate_limit),
+    service: KnowledgeBaseService = Depends(get_service),
+):
+    return SuccessResponse(data=_doc_detail(service.record_reviewed_ocr(doc_id, principal, payload.pages, payload.blank_pages)))
+
+
 @router.get("/documents/{doc_id}/download")
 def download_document(
     doc_id: int,
     principal: Principal = Depends(get_user_principal),
     service: KnowledgeBaseService = Depends(get_service),
+    version: int | None = Query(default=None, ge=1),
 ):
-    """Download the original uploaded file of a document from object storage."""
-    data, filename, content_type = service.download_file(doc_id, principal)
+    """Download an authorized exact version of the original file when supplied."""
+    data, filename, content_type = service.download_file(doc_id, principal, version=version)
     safe_name = filename or "document"
     disposition = f"attachment; filename=document.bin; filename*=UTF-8''{quote(safe_name, safe='')}"
     import io

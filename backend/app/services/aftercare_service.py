@@ -14,8 +14,10 @@ from ..models import AppealModel, FollowUpTaskModel, NotificationModel, Notifica
 from ..repositories.aftercare import AftercareRepository, NotificationRepository
 from ..repositories.identity import AuditRepository
 from ..repositories.work_orders import WorkOrderRepository
-from ..schemas import AppealList, AppealRead, FollowUpTaskList, FollowUpTaskRead, NotificationList, NotificationRead, PhoneFollowUpRecordRead
+from ..schemas import AftercareSummary, AppealList, AppealRead, FollowUpTaskList, FollowUpTaskRead, NotificationList, NotificationRead, PhoneFollowUpRecordRead
 from .ticket_service import resolution_sla
+from .incidents import active_link
+from .ticket_rounds import add_service_time, latest_calendar, save_round
 
 
 logger = logging.getLogger(__name__)
@@ -276,9 +278,14 @@ class AftercareService:
             result = result.model_copy(update={"reprocess_instructions": None})
         return result
 
+    def summary(self, principal: Principal) -> AftercareSummary:
+        AuthorizationPolicy.require_roles(principal, "citizen", "agent", "department_staff", "admin")
+        appeals, follow_ups = self.repository.summary(principal)
+        return AftercareSummary(appeals_by_status=appeals, follow_ups_by_status=follow_ups)
+
     def list_follow_ups(self, principal: Principal, page: int, page_size: int, status: str | None):
         AuthorizationPolicy.require_roles(principal, "agent", "admin")
-        if status and status not in {"pending", "in_progress", "completed", "cancelled"}:
+        if status and not set(status.split(",")) <= {"pending", "in_progress", "completed", "cancelled"}:
             raise BusinessError("INVALID_FOLLOW_UP_STATUS", "回访状态筛选值无效", 422)
         items, total = self.repository.list_follow_ups(principal, page, page_size, status)
         return FollowUpTaskList(items=[self._follow_up_read(item) for item in items], page=page, page_size=page_size, total=total)
@@ -286,7 +293,7 @@ class AftercareService:
     def list_appeals(self, principal: Principal, page: int, page_size: int, status: str | None):
         AuthorizationPolicy.require_roles(principal, "citizen", "agent", "department_staff", "admin")
         allowed = {"submitted", "approved", "rejected", "reprocessing", "completed"}
-        if status and status not in allowed:
+        if status and not set(status.split(",")) <= allowed:
             raise BusinessError("INVALID_APPEAL_STATUS", "申诉状态筛选值无效", 422)
         items, total = self.repository.list_appeals(principal, page, page_size, status)
         return AppealList(items=[self._appeal_read(item, principal) for item in items], page=page, page_size=page_size, total=total)
@@ -356,6 +363,8 @@ class AftercareService:
             item.status = "reprocessing"
             item.reprocess_instructions = (reprocess_instructions or "").strip()
             previous = ticket.status
+            save_round(self.repository.db, ticket)
+            calendar = latest_calendar(self.repository.db)
             for task in ticket.follow_up_tasks:
                 if task.status in {"pending", "in_progress"}:
                     task.status = "cancelled"
@@ -371,7 +380,8 @@ class AftercareService:
             ticket.public_reply = None
             ticket.internal_note = None
             ticket.review_draft = None
-            ticket.resolve_due_at = now + resolution_sla(ticket.priority, ticket.category)
+            ticket.resolve_due_at = add_service_time(now, resolution_sla(ticket.priority, ticket.category), calendar)
+            save_round(self.repository.db, ticket, start=now, calendar=calendar, original_deadline=True)
             ticket.sla_paused_at = None
             ticket.sla_pause_reason = None
             ticket.total_paused_seconds = 0
@@ -380,7 +390,15 @@ class AftercareService:
             work_orders = WorkOrderRepository(self.repository.db)
             orders = [order for order in work_orders.list_for_ticket(ticket.ticket_id)
                       if order.status not in {"returned", "transferred", "cancelled"}]
+            linked_incident = active_link(self.repository.db, ticket.ticket_id)
             for order in orders:
+                if linked_incident:
+                    previous_order_status = order.status
+                    order.status = "cancelled"
+                    order.completed_at = now
+                    order.version += 1
+                    work_orders.record(order, principal.user_id, "appeal_reprocess", previous_order_status, "上一轮核实已归档")
+                    continue
                 previous_order_status = order.status
                 previous_summary = order.result_summary
                 is_primary = order.task_type == "primary"
@@ -388,6 +406,7 @@ class AftercareService:
                 order.accepted_at = now if is_primary else None
                 order.submitted_at = None
                 order.completed_at = None
+                order.due_at = ticket.resolve_due_at
                 order.result_summary = None
                 order.result_measures = None
                 order.result_outcome = None
@@ -396,7 +415,7 @@ class AftercareService:
                 order.version += 1
                 history = "申诉审核通过，进入重新办理" + (f"。上一轮摘要：{previous_summary}" if previous_summary else "")
                 work_orders.record(order, principal.user_id, "appeal_reprocess", previous_order_status, history)
-            if not any(order.task_type == "primary" for order in orders):
+            if not linked_incident and not any(order.task_type == "primary" for order in orders):
                 # Legacy records may lack a primary task. Send the new round through dispatch.
                 ticket.status = "accepted"
                 ticket.collaboration_status = "awaiting_dispatch"

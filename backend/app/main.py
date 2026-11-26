@@ -23,8 +23,11 @@ from .api.notifications import router as notifications_router
 from .api.categories import router as categories_router
 from .api.attachments import router as attachments_router
 from .api.ai import router as ai_router
+from .api.initiatives import router as initiatives_router
+from .api.incidents import router as incidents_router
 from .api.integrations import router as integrations_router
 from .api.orchestrator import router as orchestrator_router
+from .api.sla import router as sla_router
 from .api.kb import router as kb_router
 from .api.ai_usage import router as ai_usage_router
 from .api.dependencies import require_metrics_access
@@ -162,8 +165,11 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     application.include_router(attachments_router)
     application.include_router(notifications_router)
     application.include_router(aftercare_router)
+    application.include_router(sla_router)
     application.include_router(ai_router)
     application.include_router(integrations_router)
+    application.include_router(incidents_router)
+    application.include_router(initiatives_router)
     application.include_router(orchestrator_router)
     application.include_router(kb_router)
     application.include_router(ai_usage_router)

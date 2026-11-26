@@ -1,4 +1,5 @@
 import logging
+from sqlalchemy import select
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from uuid import uuid4
@@ -9,15 +10,18 @@ from ..config import get_settings
 from ..errors import BusinessError, PermissionDenied, TicketNotFound, VersionConflict
 from ..repositories.base import CreateResult, TicketRepository
 from ..repositories.identity import AuditRepository, DepartmentRepository, UserRepository
-from ..models import WorkOrderModel
+from ..models import TicketRoundModel, WorkOrderModel
 from ..schemas import (
     STATUS_LABELS, TicketBatchAssign, TicketBatchAssignFailed, TicketBatchAssignResult,
     TicketBatchAssignSucceeded, TicketCreate, TicketDetail, TicketFeedbackRead, TicketFilterQuery,
-    TicketLifecycleEvent, TicketList, TicketQuery, TicketRead, TicketStatusHistoryRead,
+    TicketLifecycleEvent, TicketList, TicketQuery, TicketRead, TicketRoundRead, TicketStatusHistoryRead,
 )
 from ..security import anonymous_creator_key
+from ..sla import ticket_sla
 from ..time_normalization import normalize_chinese_time
 from .work_order_service import WorkOrderService
+from .incidents import active_link, ticket_incident_summary
+from .ticket_rounds import add_service_time, latest_calendar, resume_deadline, round_calendar, save_round
 
 
 logger = logging.getLogger(__name__)
@@ -123,6 +127,12 @@ class TicketService:
             if result.replayed and principal.kind == "user" and result.ticket.creator_user_id != creator_id:
                 raise PermissionDenied("该幂等键已被占用")
             if not result.replayed:
+                calendar = latest_calendar(self._db())
+                if calendar:
+                    result.ticket.accept_due_at = add_service_time(
+                        result.ticket.created_at, timedelta(minutes=120), calendar,
+                    )
+                save_round(self._db(), result.ticket, start=result.ticket.created_at, calendar=calendar)
                 self._audit(principal, "create_ticket", ticket_id=result.ticket.ticket_id, commit=False)
                 if self.aftercare:
                     self.aftercare.enqueue("ticket_created", result.ticket)
@@ -165,22 +175,11 @@ class TicketService:
                 current = current.parent
             updates.update(category_code=category.code, category_name=category.name,
                            category_path=" / ".join(reversed(names)))
-        deadline = ticket.accept_due_at if ticket.status == "pending" else ticket.resolve_due_at
-        stop_at = ticket.sla_paused_at or datetime.now(timezone.utc)
-        completed_at = ticket.accepted_at if ticket.status == "pending" else (ticket.resolved_at or ticket.closed_at)
-        comparison = completed_at or stop_at
-        remaining = int((deadline - comparison).total_seconds()) if deadline else None
-        is_open = ticket.status not in {"resolved", "closed", "rejected"}
-        is_overdue = bool(deadline and comparison > deadline and (is_open or completed_at))
-        if is_open and ticket.sla_paused_at:
-            sla_state = "paused"
-        elif is_open and is_overdue:
-            sla_state = "overdue"
-        elif is_open and deadline and deadline <= comparison + timedelta(hours=get_settings().worker_due_soon_hours):
-            sla_state = "due_soon"
-        else:
-            sla_state = "on_track"
-        updates.update(remaining_seconds=remaining, is_overdue=is_overdue, sla_state=sla_state)
+        remaining, sla_state, completed_late = ticket_sla(
+            ticket, datetime.now(timezone.utc), get_settings().worker_due_soon_hours,
+        )
+        updates.update(remaining_seconds=remaining, sla_state=sla_state,
+                       is_overdue=sla_state == "overdue" or completed_late, completed_late=completed_late)
         if principal.kind == "service":
             updates["contact"] = None
             updates["internal_note"] = None
@@ -190,6 +189,16 @@ class TicketService:
                 updates.update(resolution_summary=None, resolution_measures=None,
                                resolution_outcome=None, public_reply=None)
         if detail:
+            db = self._db()
+            if db is not None:
+                if principal.kind == "user":
+                    updates["incident"] = ticket_incident_summary(db, ticket, principal)
+                rounds = list(db.scalars(select(TicketRoundModel).where(
+                    TicketRoundModel.ticket_id == ticket.ticket_id,
+                ).order_by(TicketRoundModel.number)))
+                updates["rounds"] = [TicketRoundRead.model_validate(item) for item in rounds]
+                if rounds and principal.role in {"agent", "admin", "department_staff"}:
+                    updates["sla_pauses"] = rounds[-1].pauses
             histories = self.repository.history(ticket.ticket_id)
             if principal.kind == "user" and principal.role in {"agent", "department_staff", "admin"}:
                 updates["history"] = [TicketStatusHistoryRead.model_validate(item) for item in histories]
@@ -227,12 +236,18 @@ class TicketService:
                     if appeal.status in {"rejected", "completed"} and appeal.completed_at is not None
                 ]
             if self.work_orders:
+                orders = self.work_orders.list_for_ticket(ticket.ticket_id)
+                if principal.role == "department_staff" and any(
+                    link.unlinked_at is None for link in getattr(ticket, "incident_links", ())
+                ):
+                    orders = [item for item in orders
+                              if item.department_id == principal.department_id and item.verification_incident_id]
                 updates["work_orders"] = [
                     WorkOrderService._present(
                         item, citizen_view=principal.kind == "service" or principal.role == "citizen",
                         published=ticket.status in {"resolved", "closed"},
                     )
-                    for item in self.work_orders.list_for_ticket(ticket.ticket_id)
+                    for item in orders
                 ]
         return data.model_copy(update=updates)
 
@@ -276,7 +291,8 @@ class TicketService:
 
     def _transition(self, ticket_id: str, action: str, version: int, remark: str, principal: Principal,
                     updates: dict | None = None, history_content: str | None = None,
-                    visibility: str = "internal", *, commit: bool = True, run_aftercare: bool = True):
+                    visibility: str = "internal", *, commit: bool = True, run_aftercare: bool = True,
+                    calendar=None):
         ticket = self.get(ticket_id)
         # P0-R4: permission check MUST come before version check. Otherwise a
         # caller without the required role could enumerate the current version
@@ -289,6 +305,8 @@ class TicketService:
             raise
         if ticket.version != version:
             raise VersionConflict()
+        if action in {"assign", "process", "resolve"} and self._db() is not None and active_link(self._db(), ticket.ticket_id):
+            raise BusinessError("INCIDENT_MANAGED_TICKET", "共同处置须通过事件办理及逐单复核", 409)
         new_status = TRANSITIONS.get(ticket.status, {}).get(action)
         if not new_status:
             raise BusinessError(
@@ -300,7 +318,7 @@ class TicketService:
         now = datetime.now(timezone.utc)
         values = dict(updates or {})
         if action == "accept":
-            values["accepted_at"] = now
+            values.setdefault("accepted_at", now)
         elif action == "resolve":
             values["resolved_at"] = now
         elif action == "close":
@@ -314,6 +332,8 @@ class TicketService:
             )
             if not updated:
                 raise VersionConflict()
+            if action in {"accept", "resolve", "close", "reject"}:
+                save_round(self._db(), updated, calendar=calendar, original_deadline=action == "accept")
             audit_action = {
                 "accept": "accept_ticket", "assign": "assign_ticket",
                 "reject": "reject_ticket", "note": "add_ticket_note",
@@ -347,21 +367,21 @@ class TicketService:
                 raise BusinessError("CATEGORY_UNAVAILABLE", "分类不存在或已停用", 409)
             if self.categories.has_active_children(category.id):
                 raise BusinessError("CATEGORY_NOT_LEAF", "工单必须选择末级分类", 422)
-        factor = SLA_PRIORITY_FACTORS[priority]
         now = datetime.now(timezone.utc)
-        accept_minutes = category.accept_sla_minutes if category else 120
+        calendar = latest_calendar(self._db())
         updates = {
             "category_id": category_id,
             "priority": priority,
             "priority_confirmed_at": now,
             "priority_confirmed_by": principal.user_id,
-            "accept_due_at": ticket.created_at + timedelta(minutes=max(1, round(accept_minutes * factor))),
-            "resolve_due_at": now + resolution_sla(priority, category),
+            "accepted_at": now,
+            "accept_due_at": ticket.accept_due_at,
+            "resolve_due_at": add_service_time(now, resolution_sla(priority, category), calendar),
         }
         try:
             result = self._transition(
                 ticket_id, "accept", version, remark, principal, updates,
-                commit=False, run_aftercare=False,
+                commit=False, run_aftercare=False, calendar=calendar,
             )
             self._audit(
                 principal, "confirm_ticket_triage", ticket_id=ticket_id,
@@ -413,6 +433,7 @@ class TicketService:
                     id=str(uuid4()), work_order_no=f"{ticket_id}-M-{uuid4().hex[:8].upper()}", ticket_id=ticket_id,
                     task_type="primary", status="pending", department_id=department_id,
                     assignee_user_id=assigned_user_id, instructions=remark, created_by_user_id=principal.user_id,
+                    due_at=result.resolve_due_at,
                 )
                 self.work_orders.add(item, principal.user_id, "create", remark)
             self._commit()
@@ -504,7 +525,7 @@ class TicketService:
                         department_id=payload.department_id,
                         assignee_user_id=payload.assigned_user_id,
                         instructions=remark,
-                        created_by_user_id=principal.user_id,
+                        created_by_user_id=principal.user_id, due_at=updated_dto.resolve_due_at,
                     )
                     self.work_orders.add(item, principal.user_id, "create", remark)
                     work_order_no = item.work_order_no
@@ -714,6 +735,7 @@ class TicketService:
             )
             if not updated:
                 raise VersionConflict()
+            save_round(self._db(), updated)
             self._audit(principal, "submit_ticket_feedback", ticket_id=ticket.ticket_id, details={
                 "rating": rating, "result": result,
             }, commit=False)
@@ -770,6 +792,9 @@ class TicketService:
                                                  commit=False)
             if not updated:
                 raise VersionConflict()
+            record = save_round(self._db(), updated)
+            if record:
+                record.pauses = [*record.pauses, {"start": now.isoformat(), "end": None, "reason": reason.strip()}]
             self._audit(principal, "pause_ticket_sla", ticket_id=ticket_id, details={"reason": reason.strip()}, commit=False)
             self._commit()
         except Exception:
@@ -788,18 +813,25 @@ class TicketService:
         if not ticket.sla_paused_at:
             raise BusinessError("SLA_NOT_PAUSED", "SLA 当前未暂停", 409)
         now = datetime.now(timezone.utc)
-        seconds = max(0, int((now - ticket.sla_paused_at).total_seconds()))
-        delta = timedelta(seconds=seconds)
+        paused_at = ticket.sla_paused_at
+        seconds = max(0, int((now - paused_at).total_seconds()))
+        deadline = resume_deadline(ticket, now, round_calendar(self._db(), ticket))
         try:
             updated = self.repository.transition(ticket_id, version, ticket.status, "resume_sla", remark,
                 principal.user_id, {
                     "sla_paused_at": None, "sla_pause_reason": None,
                     "total_paused_seconds": ticket.total_paused_seconds + seconds,
-                    "accept_due_at": ticket.accept_due_at + delta if ticket.accept_due_at else None,
-                    "resolve_due_at": ticket.resolve_due_at + delta if ticket.resolve_due_at else None,
+                    "resolve_due_at": deadline,
                 }, commit=False)
             if not updated:
                 raise VersionConflict()
+            record = save_round(self._db(), updated)
+            if record:
+                pauses = record.pauses
+                if pauses and pauses[-1]["end"] is None:
+                    record.pauses = [*pauses[:-1], {**pauses[-1], "end": now.isoformat()}]
+                else:
+                    record.pauses = [*pauses, {"start": paused_at.isoformat(), "end": now.isoformat()}]
             self._audit(principal, "resume_ticket_sla", ticket_id=ticket_id, details={"paused_seconds": seconds}, commit=False)
             self._commit()
         except Exception:

@@ -31,7 +31,7 @@ from ..ai_schemas import (
 )
 from ..authorization import Principal
 from ..config import get_settings
-from ..document_parser import ParsedDocument, extract_keywords, parse_bytes
+from ..document_parser import MAX_PARSE_TEXT_CHARS, ParsedDocument, extract_keywords, parse_bytes
 from ..embedding_client import EMBEDDING_VERSION, get_embedding_client
 from ..errors import BusinessError, PermissionDenied
 from ..llm_client import LlmStreamState, get_llm_client, iter_text_chunks
@@ -376,7 +376,7 @@ class KnowledgeBaseService:
             department_id=department_id,
             tags=tags,
             raw_content=parsed.text,
-            auto_publish=auto_publish,
+            auto_publish=auto_publish and not parsed.ocr_required_pages,
             issuing_authority=issuing_authority,
         )
         # Store the file in object storage and record metadata
@@ -387,7 +387,8 @@ class KnowledgeBaseService:
         doc.file_size_bytes = len(file_bytes)
         doc.ocr_status = parsed.ocr_status
         doc.ocr_quality = parsed.ocr_quality
-        meta = {"parser_notes": parsed.parser_notes, "page_count": parsed.page_count}
+        meta = {"parser_notes": parsed.parser_notes, "page_count": parsed.page_count,
+                "ocr_required_pages": parsed.ocr_required_pages, "source_sha256": hashlib.sha256(file_bytes).hexdigest()}
         doc.meta_json = json.dumps(meta, ensure_ascii=False)
         self.db.commit()
         self.db.refresh(doc)
@@ -440,7 +441,8 @@ class KnowledgeBaseService:
         new_doc.ocr_status = parsed.ocr_status
         new_doc.ocr_quality = parsed.ocr_quality
         meta = {"parser_notes": parsed.parser_notes, "page_count": parsed.page_count,
-                "parent_version": parent.version}
+                "parent_version": parent.version, "ocr_required_pages": parsed.ocr_required_pages,
+                "source_sha256": hashlib.sha256(file_bytes).hexdigest()}
         new_doc.meta_json = json.dumps(meta, ensure_ascii=False)
         self.db.commit()
         self._parse_and_index(new_doc, principal)
@@ -462,10 +464,50 @@ class KnowledgeBaseService:
             logger.warning("KB file storage failed: %s", exc)
             raise BusinessError("KB_STORAGE_UNAVAILABLE", "知识库文件存储暂时不可用", 503) from exc
 
-    def download_file(self, doc_id: int, principal: Principal) -> tuple[bytes, str, Optional[str]]:
+    def record_reviewed_ocr(
+        self, doc_id: int, principal: Principal, page_text: dict[int, str], blank_pages: list[int],
+    ) -> KbDocumentModel:
+        doc = self.db.get(KbDocumentModel, doc_id, with_for_update=True, populate_existing=True)
+        if doc is None:
+            raise BusinessError("DOCUMENT_NOT_FOUND", "知识文档不存在", 404)
+        self._require_dept_access(doc, principal, allow_admin=True)
+        if doc.status not in {"DRAFT", "REJECTED"} or doc.index_status == "building" or doc.file_type != "pdf":
+            raise BusinessError("OCR_DOCUMENT_NOT_EDITABLE", "仅可补录未发布且未在索引中的 PDF 草稿", 409)
+        meta = json.loads(doc.meta_json or "{}")
+        required = set(meta.get("ocr_required_pages", []))
+        if set(page_text) & set(blank_pages):
+            raise BusinessError("OCR_INVALID_PAGES", "同一页不能同时补录文字并标记空白", 422)
+        reviewed = set(page_text) | set(blank_pages)
+        if not reviewed or not reviewed <= required:
+            raise BusinessError("OCR_INVALID_PAGES", "补录范围必须是待核对页", 422)
+        pages = (doc.raw_content or "").split("\f")
+        if len(pages) != meta.get("page_count") or any(number < 1 or number > len(pages) for number in reviewed):
+            raise BusinessError("OCR_PAGE_MAP_UNAVAILABLE", "原始页映射不可用，请重新上传源 PDF", 409)
+        for number, body in page_text.items():
+            pages[number - 1] = body.strip()
+        content = "\f".join(pages)
+        if len(content) > MAX_PARSE_TEXT_CHARS or any(not body.strip() for body in page_text.values()):
+            raise BusinessError("OCR_INVALID_TEXT", "复核正文为空或超过解析上限", 422)
+        pending = sorted(required - reviewed)
+        doc.raw_content = content
+        doc.ocr_status = "required" if pending else "done"
+        doc.parse_status = "done"
+        doc.index_status = "pending"
+        meta["ocr_required_pages"] = pending
+        doc.meta_json = json.dumps(meta, ensure_ascii=False)
+        self.audit.log(principal, "kb_review_ocr_pages", resource_type="kb_document",
+                       resource_id=str(doc.id), details={"pages": sorted(page_text), "blank_pages": sorted(blank_pages)}, commit=False)
+        self.db.commit()
+        return doc
+
+    def download_file(
+        self, doc_id: int, principal: Principal, *, version: int | None = None,
+    ) -> tuple[bytes, str, Optional[str]]:
         """Return (bytes, filename, mime_type) for download. Permission-checked."""
         doc = self._get_doc(doc_id)
         self._require_readable_document(doc, principal)
+        if version is not None and doc.version != version:
+            raise BusinessError("DOCUMENT_VERSION_MISMATCH", "政策文件版本已变化，请重新查询", 409)
         if not doc.storage_key:
             raise BusinessError("NO_FILE", "该文档没有可下载的源文件", 404)
         try:
@@ -562,6 +604,9 @@ class KnowledgeBaseService:
 
     def _publish_internal(self, doc: KbDocumentModel, principal: Principal, comment: str = ""):
         """Index first; only mark PUBLISHED (and withdraw old) after index_status=ready."""
+        pending = json.loads(doc.meta_json or "{}").get("ocr_required_pages", [])
+        if pending:
+            raise BusinessError("OCR_REVIEW_REQUIRED", "文档仍有缺少文本的页面待复核", 409, {"pages": pending})
         replaces_id = doc.replaces_doc_id
         self._parse_and_index(doc, principal)
         doc = self.db.get(KbDocumentModel, doc.id)
@@ -657,7 +702,8 @@ class KnowledgeBaseService:
         self.db.commit()
 
         try:
-            chunks_text = self._split_text(source_content)
+            source_chunks = list(self._split_source(source_content))
+            chunks_text = [chunk for chunk, _, _ in source_chunks]
             if not chunks_text:
                 raise RuntimeError("empty_chunk_split")
 
@@ -687,12 +733,9 @@ class KnowledgeBaseService:
             if doc.raw_content != source_content or doc.version != source_version or doc.file_type != source_file_type:
                 raise BusinessError("INDEX_SOURCE_CHANGED", "文档已更新，请重新构建索引", 409)
 
-            previous_offset = -1
-            for i, (chunk_text, embed_result) in enumerate(zip(chunks_text, embed_results)):
-                offset = source_content.find(chunk_text, previous_offset + 1)
-                if offset >= 0:
-                    previous_offset = offset
-                source_prefix = source_content[:max(0, offset) + len(chunk_text)]
+            for i, ((chunk_text, page_number, offset), embed_result) in enumerate(zip(source_chunks, embed_results)):
+                source_prefix = source_content[:offset + len(chunk_text)]
+                page_start = page_end = page_number if source_file_type == "pdf" else None
                 headings = re.findall(r"^#{1,6}\s+(.+)$", source_prefix, re.MULTILINE)
                 chunk_hash = hashlib.sha256(chunk_text.encode("utf-8")).hexdigest()[:64]
                 keywords_list = extract_keywords(chunk_text, max_keywords=15)
@@ -710,7 +753,7 @@ class KnowledgeBaseService:
                     keywords=json.dumps(keywords_list, ensure_ascii=False) if keywords_list else None,
                     token_count=len(chunk_text.encode("utf-8")),
                     source_metadata=json.dumps({
-                        "page": source_content.count("\f", 0, offset) + 1 if source_file_type == "pdf" and offset >= 0 else None,
+                        "page": page_start, "page_start": page_start, "page_end": page_end,
                         "section": headings[-1] if headings else None,
                         "document_version": doc.version,
                         "index_batch": staging_batch,
@@ -813,11 +856,15 @@ class KnowledgeBaseService:
     @staticmethod
     def _split_text(text: str) -> list[str]:
         """Bound every chunk by a conservative UTF-8 token upper bound."""
+        return [chunk for chunk, _, _ in KnowledgeBaseService._split_source(text)]
+
+    @staticmethod
+    def _split_source(text: str):
         settings = get_settings()
         budget = max(120, settings.kb_chunk_size)
         overlap = min(max(0, settings.kb_chunk_overlap), budget // 3)
-        chunks: list[str] = []
-        for page in (text or "").split("\f"):
+        page_offset = 0
+        for number, page in enumerate((text or "").split("\f"), 1):
             start = 0
             while start < len(page):
                 end = start
@@ -829,9 +876,10 @@ class KnowledgeBaseService:
                     boundary = max(page.rfind(mark, start, end) for mark in ("\n", "。", "！", "？", "；"))
                     if boundary > start + (end - start) // 2:
                         end = boundary + 1
-                chunk = page[start:end].strip()
+                raw = page[start:end]
+                chunk = raw.strip()
                 if chunk:
-                    chunks.append(chunk)
+                    yield chunk, number, page_offset + start + len(raw) - len(raw.lstrip())
                 if end == len(page):
                     break
                 next_start = end
@@ -840,7 +888,7 @@ class KnowledgeBaseService:
                     next_start -= 1
                     tail_bytes += len(page[next_start].encode("utf-8"))
                 start = next_start
-        return chunks
+            page_offset += len(page) + 1
 
     # ====================================================================
     # List / detail / version
@@ -1294,16 +1342,7 @@ class KnowledgeBaseService:
             route=route,
         )
         chunks = retrieval["chunks"]
-        evaluation = {}
-        if route == "eval":
-            evaluation["retrieved"] = [
-                {
-                    "doc_id": chunk["document"]["id"],
-                    "expired": bool(chunk.get("is_expired")),
-                    "authorized": self._can_access(self._get_doc(chunk["document"]["id"]), principal),
-                }
-                for chunk in chunks
-            ]
+        evaluation = {"retrieved": self._eval_retrieved(chunks, principal)} if route == "eval" else {}
         no_evidence = retrieval["no_evidence"]
         latency_ms = int((time.perf_counter() - started) * 1000)
 
@@ -1366,6 +1405,11 @@ class KnowledgeBaseService:
                 "score": c.get("score"),
                 **c.get("source_metadata", {}),
                 "detail_url": f"/api/v1/kb/documents/{doc['id']}",
+                "source_sha256": doc.get("source_sha256"),
+                "preview_url": (
+                    f"/api/v1/kb/documents/{doc['id']}/download?version={doc['version']}"
+                    if doc.get("has_file") and doc.get("version") else None
+                ),
             })
         context = "\n\n".join(context_parts)
 
@@ -1414,6 +1458,16 @@ class KnowledgeBaseService:
             **evaluation,
         }
 
+    def _eval_retrieved(self, chunks, principal):
+        return [
+            {
+                "doc_id": chunk["document"]["id"],
+                "expired": bool(chunk.get("is_expired")),
+                "authorized": self._can_access(self._get_doc(chunk["document"]["id"]), principal),
+            }
+            for chunk in chunks
+        ]
+
     def rag_answer_stream(
         self,
         query: str,
@@ -1439,6 +1493,7 @@ class KnowledgeBaseService:
             route=route,
         )
         chunks = retrieval["chunks"]
+        evaluation = {"retrieved": self._eval_retrieved(chunks, principal)} if route == "eval" else {}
         no_evidence = retrieval["no_evidence"]
 
         if no_evidence or not chunks:
@@ -1458,6 +1513,7 @@ class KnowledgeBaseService:
                 degrade_reason="no_evidence",
             )
             yield ("meta", {
+                **evaluation,
                 "citations": [],
                 "no_evidence": True,
                 "retrieval_count": 0,
@@ -1510,6 +1566,11 @@ class KnowledgeBaseService:
                 "score": c.get("score"),
                 **c.get("source_metadata", {}),
                 "detail_url": f"/api/v1/kb/documents/{doc['id']}",
+                "source_sha256": doc.get("source_sha256"),
+                "preview_url": (
+                    f"/api/v1/kb/documents/{doc['id']}/download?version={doc['version']}"
+                    if doc.get("has_file") and doc.get("version") else None
+                ),
             })
         context = "\n\n".join(context_parts)
 
@@ -1518,6 +1579,7 @@ class KnowledgeBaseService:
             self.db.rollback()
 
         yield ("meta", {
+            **evaluation,
             "citations": citations,
             "no_evidence": False,
             "retrieval_count": len(chunks),
@@ -2016,7 +2078,7 @@ class KnowledgeBaseService:
 
     def run_eval(self, principal: Principal, *, scenario: Optional[str] = None,
                  role: str = "citizen", golden_only: bool = False,
-                 case_ids: Optional[list[str]] = None) -> dict:
+                 case_ids: Optional[list[str]] = None, stream: bool = False) -> dict:
         """Run RAG evaluation against all (or scenario/case_ids-filtered) cases."""
         if principal.role != "admin":
             raise PermissionDenied("仅管理员可运行评测")
@@ -2032,6 +2094,7 @@ class KnowledgeBaseService:
         for case in cases:
             started = time.perf_counter()
             error = None
+            first_delta_ms = None
             try:
                 department_id = principal.department_id
                 dept_code = None
@@ -2046,7 +2109,17 @@ class KnowledgeBaseService:
                     if department_id is None:
                         raise ValueError("evaluation department not found")
                 eval_principal = Principal(kind="user", role=role, department_id=department_id)
-                result = self.rag_answer(case.query, eval_principal, route="eval")
+                if stream:
+                    result = {}
+                    for event, payload in self.rag_answer_stream(case.query, eval_principal, route="eval"):
+                        if event == "meta":
+                            result["retrieved"] = payload.get("retrieved", [])
+                        elif event == "delta" and first_delta_ms is None and payload.get("text"):
+                            first_delta_ms = int((time.perf_counter() - started) * 1000)
+                        elif event == "done":
+                            result.update(payload)
+                else:
+                    result = self.rag_answer(case.query, eval_principal, route="eval")
             except Exception as exc:
                 logger.warning("Eval failed for case %d (%s)", case.id, type(exc).__name__)
                 self.db.rollback()
@@ -2082,7 +2155,7 @@ class KnowledgeBaseService:
                 model_name=result.get("model"),
                 evaluator="labeled-v2",
                 metrics_json=json.dumps({
-                    **scores, "error": error, "prompt": RAG_PROMPT_VERSION, "retrieval": RETRIEVAL_VERSION,
+                    **scores, "error": error, "first_delta_ms": first_delta_ms, "prompt": RAG_PROMPT_VERSION, "retrieval": RETRIEVAL_VERSION,
                     "embedding": self.settings.embedding_model, "embedding_version": EMBEDDING_VERSION,
                 }, ensure_ascii=False),
             )
@@ -2091,7 +2164,7 @@ class KnowledgeBaseService:
             runs.append({
                 "case_id": case.id, "title": case.title, "scenario": case.scenario,
                 **scores, "error": error,
-                "no_evidence": no_evidence, "latency_ms": latency_ms,
+                "no_evidence": no_evidence, "latency_ms": latency_ms, "first_delta_ms": first_delta_ms,
                 "answer": answer_text,
                 "answer_sha256": hashlib.sha256(answer_text.encode("utf-8")).hexdigest() if answer_text else None,
                 "citations": result.get("citations", []),
@@ -2195,6 +2268,11 @@ class KnowledgeBaseService:
                 "chunk_index": c.get("chunk_index"),
                 "score": c.get("score"),
                 "detail_url": f"/api/v1/kb/documents/{doc['id']}",
+                "source_sha256": doc.get("source_sha256"),
+                "preview_url": (
+                    f"/api/v1/kb/documents/{doc['id']}/download?version={doc['version']}"
+                    if doc.get("has_file") and doc.get("version") else None
+                ),
             })
         context = "\n\n".join(context_parts)
         generated_at = datetime.now(timezone.utc).isoformat()
@@ -2563,6 +2641,10 @@ class KnowledgeBaseService:
 
     @staticmethod
     def _doc_to_dict(doc: KbDocumentModel) -> dict:
+        try:
+            source_sha256 = json.loads(doc.meta_json or "{}").get("source_sha256")
+        except (AttributeError, ValueError):
+            source_sha256 = None
         return {
             "id": doc.id,
             "title": doc.title,
@@ -2579,6 +2661,8 @@ class KnowledgeBaseService:
             "department_name": doc.department.name if doc.department else None,
             "published_department_name": doc.published_department.name if doc.published_department else None,
             "source_url": doc.source_url,
+            "has_file": bool(doc.storage_key),
+            "source_sha256": source_sha256,
             "keywords": doc.keywords,
             "published_at": doc.published_at.isoformat() if doc.published_at else None,
             "effective_at": doc.effective_at.isoformat() if doc.effective_at else None,

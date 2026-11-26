@@ -15,7 +15,7 @@ import os
 import re
 import subprocess
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from threading import BoundedSemaphore
 
 logger = logging.getLogger(__name__)
@@ -35,6 +35,7 @@ class ParsedDocument:
     ocr_quality: float | None  # 0.0 - 1.0
     page_count: int | None
     parser_notes: list[str]
+    ocr_required_pages: list[int] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -117,8 +118,8 @@ def _parse_pdf(data: bytes) -> ParsedDocument:
             return _budget_failure("pdf", f"PDF 超过 {MAX_PDF_PAGES} 页的解析上限")
         pages_text: list[str] = []
         text_chars = 0
-        non_text_pages = 0
-        for page in reader.pages:
+        ocr_pages = []
+        for number, page in enumerate(reader.pages, 1):
             try:
                 txt = page.extract_text() or ""
             except Exception as exc:  # extraction can fail per-page
@@ -131,20 +132,19 @@ def _parse_pdf(data: bytes) -> ParsedDocument:
             # Heuristic: a page with very few extractable chars likely is scanned
             stripped = re.sub(r"\s+", "", txt)
             if len(stripped) < 20:
-                non_text_pages += 1
+                ocr_pages.append(number)
         text = "\f".join(page.strip() for page in pages_text)
-        # OCR signal: if >50% of pages have no extractable text, mark as scanned
-        if page_count > 0 and non_text_pages / page_count > 0.5:
+        if ocr_pages:
             ocr_status = "required"
-            ocr_quality = round(1.0 - non_text_pages / page_count, 3)
-            notes = [f"检测到 {non_text_pages}/{page_count} 页疑似扫描内容，建议补充 OCR 文本或上传文本版本"]
+            ocr_quality = round(1.0 - len(ocr_pages) / page_count, 3)
+            notes = [f"检测到 {len(ocr_pages)}/{page_count} 页缺少足够文本，待复核或补录"]
         else:
             ocr_status = "none"
             ocr_quality = None
             notes = []
         return ParsedDocument(
             text=text, file_type="pdf", ocr_status=ocr_status,
-            ocr_quality=ocr_quality, page_count=page_count, parser_notes=notes,
+            ocr_quality=ocr_quality, page_count=page_count, parser_notes=notes, ocr_required_pages=ocr_pages,
         )
     except Exception as exc:
         logger.warning("PDF parse failed: %s", exc)

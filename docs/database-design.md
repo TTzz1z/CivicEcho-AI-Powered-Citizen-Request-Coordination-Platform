@@ -2,7 +2,7 @@
 
 技术基线为 PostgreSQL 16、pgvector、pg_trgm、SQLAlchemy 2.0 和 Alembic。
 
-当前 Alembic head 为 **`0033`**，上一版为 `0032`。
+当前 Alembic head 为 **`0038`**。
 
 近期相关迁移：
 
@@ -15,8 +15,13 @@
 | `0031` | 账号 `token_version` 支持 JWT 失效 |
 | `0032` | pg_trgm、向量 HNSW 和关键词 GIN、工单与通知组合索引、退役表清理 |
 | `0033` | `users.phone`、`LOWER(username)` 大小写不敏感唯一索引与 `kb_eval_runs.answer_faithful` 空值语义修正 |
+| `0034` | 工单办理轮次、暂停快照与服务时段日历版本 |
+| `0035` | 共同处置事件、工单关联、结果版本与命令幂等记录 |
+| `0036` | 治理专项、人工关联与复查指标快照 |
+| `0037` | 部门任务时限与每事件轮次最多一个现行主办的约束 |
+| `0038` | 逐单核实任务归属与部门可见范围 |
 
-运行 `alembic current` 与 `alembic heads` 核对 `0033 (head)`。
+运行 `alembic current` 与 `alembic heads` 核对 `0038 (head)`。
 
 ## 核心表
 
@@ -27,6 +32,9 @@
 | `tickets` | 诉求主表 | `ticket_id`、`status`、`version` 乐观锁、`idempotency_key`、`assigned_department_id`、`collaboration_status`、SLA 截止 |
 | `ticket_status_history` | 业务处理留痕 | `operation_type`、`previous_status`/`current_status`、`visibility` |
 | `work_orders` / `work_order_history` | 部门任务 | `task_type`（primary/support/review）、`status`、`version`；与父票同事务创建/启动 |
+| `ticket_rounds` / `sla_calendars` | 工单轮次与日历规则版本 | 保留登记、受理、暂停、结算与结束时间对应的规则和期限 |
+| `incidents` / `incident_links` / `incident_results` | 共同处置事件 | 事件结果按版本签认。部门任务可属于工单或事件，独立核实任务留在原工单 |
+| `initiatives` / `initiative_incidents` | 治理专项 | 记录实施时间、等长对照窗口与复查统计快照 |
 | `ticket_feedbacks` | 市民评价 | `rating`、`result`（含 `dissatisfied_recorded`）；满意才闭环 `closed` |
 | `appeals` | 申诉 | `status` submitted → 管理员审核；**批准后**主单才回 `processing` |
 | `kb_documents` | 知识库文档 | `status`、`visibility`、`active_index_batch`、`replaces_doc_id`、`issuing_authority` |
@@ -40,7 +48,7 @@
 | `login_attempts` | 登录限流 | 共享 DB 限流 |
 | `kb_eval_cases` / `kb_eval_runs` | 知识评测案例与历史 | 数据集标注、供应方、引用、耗时与指标 |
 
-> `sla_policies` 表已在 `0020` 删除；SLA 写在 `tickets.accept_due_at` / `resolve_due_at`（按分类×优先级计算）。
+工单主表保留当前 `accept_due_at` 和 `resolve_due_at` 供列表与导出使用。办理轮次保存历史期限和日历快照。共同处置及逐单答复的接口见 [后端工作流](BACKEND_WORKFLOW.md)。
 
 ## Ticket 与 WorkOrder 关系
 
@@ -84,4 +92,4 @@ docker compose exec -T backend alembic upgrade head
 docker compose exec -T backend alembic check
 ```
 
-本轮已在独立空库执行 `alembic upgrade head` 和 `alembic check`，无待生成结构变更。主演示现有卷也确认达到 `0033`。
+已在独立空库执行 `alembic upgrade head` 和 `alembic check`，无待生成结构变更。另用 `0033` 的隔离库验证历史期限与进行中的暂停在升级后保留。主演示库升级后仍有原来的 18 张工单，按工单编号排列的受理与办理截止时间校验值一致。

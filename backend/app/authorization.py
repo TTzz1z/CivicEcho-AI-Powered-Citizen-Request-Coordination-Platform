@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from .errors import PermissionDenied
-from .models import TicketModel, WorkOrderModel
+from .models import IncidentLinkModel, TicketModel, WorkOrderModel
 
 
 USER_ROLES = {"citizen", "agent", "department_staff", "admin"}
@@ -45,9 +45,17 @@ class AuthorizationPolicy:
                 ticket.creator_user_id is None and ticket.anonymous_creator_key == citizen_key
             )
         if principal.role == "department_staff":
+            linked = next((link for link in getattr(ticket, "incident_links", ()) if link.unlinked_at is None), None)
+            if linked:
+                return any(
+                    item.department_id == principal.department_id and item.verification_incident_id == linked.incident_id
+                    and item.status in {"pending", "processing", "submitted"}
+                    for item in ticket.work_orders
+                )
             return bool(principal.department_id and (
                 ticket.assigned_department_id == principal.department_id
-                or any(item.department_id == principal.department_id for item in getattr(ticket, "work_orders", []))
+                or any(item.department_id == principal.department_id and getattr(item, "verification_incident_id", None) is None
+                       for item in getattr(ticket, "work_orders", ()))
             ))
         if principal.role == "agent":
             # Service-desk agents remain coordinators after initial dispatch so they can
@@ -77,7 +85,7 @@ class AuthorizationPolicy:
     @staticmethod
     def apply_query_scope(statement, principal: Principal):
         """Apply the same data boundary used by can_view to a SQL query."""
-        from sqlalchemy import or_
+        from sqlalchemy import or_, select
 
         if principal.kind != "user":
             raise PermissionDenied()
@@ -95,10 +103,23 @@ class AuthorizationPolicy:
                 )
             )
         if principal.role == "department_staff" and principal.department_id is not None:
-            return statement.where(
-                (TicketModel.assigned_department_id == principal.department_id)
-                | TicketModel.work_orders.any(WorkOrderModel.department_id == principal.department_id)
-            )
+            linked = TicketModel.incident_links.any(IncidentLinkModel.unlinked_at.is_(None))
+            independent_scope = ((TicketModel.assigned_department_id == principal.department_id)
+                                 | TicketModel.work_orders.any(
+                                     (WorkOrderModel.department_id == principal.department_id)
+                                     & WorkOrderModel.verification_incident_id.is_(None)
+                                 ))
+            verification_scope = select(WorkOrderModel.id).join(
+                IncidentLinkModel,
+                (IncidentLinkModel.ticket_id == WorkOrderModel.ticket_id)
+                & (IncidentLinkModel.incident_id == WorkOrderModel.verification_incident_id),
+            ).where(
+                WorkOrderModel.ticket_id == TicketModel.ticket_id,
+                WorkOrderModel.department_id == principal.department_id,
+                WorkOrderModel.status.in_(("pending", "processing", "submitted")),
+                IncidentLinkModel.unlinked_at.is_(None),
+            ).correlate(TicketModel).exists()
+            return statement.where((~linked & independent_scope) | (linked & verification_scope))
         if principal.role == "agent":
             return statement.where(
                 TicketModel.status.notin_(("closed", "rejected"))

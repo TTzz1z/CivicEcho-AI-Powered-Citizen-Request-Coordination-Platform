@@ -1,11 +1,12 @@
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from ..config import get_settings
 from ..models import CategoryModel, DepartmentModel, TicketModel
+from ..sla import active_deadline_matches, sla_filter
 
 
 class AnalyticsRepository:
@@ -51,15 +52,11 @@ class AnalyticsRepository:
 
     def sla_summary(self):
         now = func.now()
-        open_filter = TicketModel.status.notin_(("resolved", "closed", "rejected"))
-        active_deadline = case((TicketModel.status == "pending", TicketModel.accept_due_at), else_=TicketModel.resolve_due_at)
-        soon = int(self.db.scalar(select(func.count(TicketModel.id)).where(
-            open_filter, TicketModel.sla_paused_at.is_(None), active_deadline >= now,
-            active_deadline <= now + timedelta(hours=get_settings().worker_due_soon_hours),
-        )) or 0)
-        overdue = int(self.db.scalar(select(func.count(TicketModel.id)).where(
-            open_filter, TicketModel.sla_paused_at.is_(None), active_deadline < now,
-        )) or 0)
+        hours = get_settings().worker_due_soon_hours
+        soon, overdue = self.db.execute(select(
+            func.count().filter(sla_filter("due_soon", now, hours)),
+            func.count().filter(sla_filter("overdue", now, hours)),
+        ).select_from(TicketModel)).one()
         avg_accept = self.db.scalar(select(func.avg(func.extract("epoch", TicketModel.accepted_at - TicketModel.created_at) / 60)).where(
             TicketModel.accepted_at.is_not(None)
         ))
@@ -72,14 +69,22 @@ class AnalyticsRepository:
             round(float(avg_resolve), 1) if avg_resolve is not None else None,
         )
 
+    def sla_history(self):
+        now = func.now()
+        hours = get_settings().worker_due_soon_hours
+        paused, completed_late = self.db.execute(select(
+            func.count().filter(sla_filter("paused", now, hours)),
+            func.count().filter(sla_filter("completed_late", now, hours)),
+        ).select_from(TicketModel)).one()
+        return {"paused": paused, "completed_late": completed_late}
+
     def department_sla(self):
-        completion = func.coalesce(TicketModel.resolved_at, TicketModel.closed_at, func.now())
-        overdue_expr = case((completion > TicketModel.resolve_due_at, 1), else_=0)
+        active_overdue = sla_filter("overdue", func.now(), get_settings().worker_due_soon_hours)
         rows = self.db.execute(
-            select(DepartmentModel.name, func.count(TicketModel.id), func.sum(overdue_expr))
+            select(DepartmentModel.name, func.count(TicketModel.id), func.count().filter(active_overdue))
             .join(TicketModel, TicketModel.assigned_department_id == DepartmentModel.id)
-            .where(TicketModel.resolve_due_at.is_not(None), TicketModel.status != "rejected")
+            .where(active_deadline_matches(lambda deadline: deadline.is_not(None)))
             .group_by(DepartmentModel.id, DepartmentModel.name)
             .order_by(DepartmentModel.name)
         ).all()
-        return [(name, int(total), int(overdue or 0)) for name, total, overdue in rows]
+        return [(name, int(total), int(overdue)) for name, total, overdue in rows]

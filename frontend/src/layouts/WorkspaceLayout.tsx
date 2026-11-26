@@ -4,7 +4,7 @@ import {
   ApartmentOutlined, AuditOutlined, BellOutlined, BookOutlined, BulbOutlined, CommentOutlined,
   CustomerServiceOutlined, DashboardOutlined, DatabaseOutlined, DownOutlined, HomeOutlined,
   LockOutlined, LogoutOutlined, MenuUnfoldOutlined, SafetyOutlined, SearchOutlined, SwapOutlined, TeamOutlined,
-  UnorderedListOutlined,
+  ProjectOutlined, ScheduleOutlined, UnorderedListOutlined,
 } from '@ant-design/icons'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { changePassword } from '../api/auth'
@@ -35,6 +35,7 @@ export const menuByRole: Record<Role, { key: string; icon: React.ReactNode; labe
   ],
   agent: [
     { key: '/agent/tickets', icon: <UnorderedListOutlined />, label: '待办与工单' },
+    { key: '/agent/incidents', icon: <ProjectOutlined />, label: '公共事件' },
     { key: '/agent/policy', icon: <BookOutlined />, label: '政策辅助' },
     { key: '/agent/intelligence', icon: <BulbOutlined />, label: '智能分诊与派发' },
     { key: '/agent/notifications', icon: <BellOutlined />, label: '通知中心' },
@@ -42,6 +43,8 @@ export const menuByRole: Record<Role, { key: string; icon: React.ReactNode; labe
   ],
   department_staff: [
     { key: '/department/tickets', icon: <UnorderedListOutlined />, label: '部门工单' },
+    { key: '/department/incidents', icon: <ProjectOutlined />, label: '公共事件' },
+    { key: '/department/initiatives', icon: <ScheduleOutlined />, label: '治理专项' },
     { key: '/department/kb', icon: <DatabaseOutlined />, label: '政策知识库' },
     { key: '/department/intelligence', icon: <BulbOutlined />, label: 'AI 办件与文书' },
     { key: '/department/notifications', icon: <BellOutlined />, label: '通知中心' },
@@ -50,6 +53,8 @@ export const menuByRole: Record<Role, { key: string; icon: React.ReactNode; labe
   admin: [
     { key: '/admin/dashboard', icon: <DashboardOutlined />, label: '运营总览' },
     { key: '/admin/tickets', icon: <UnorderedListOutlined />, label: '工单查询' },
+    { key: '/admin/incidents', icon: <ProjectOutlined />, label: '公共事件' },
+    { key: '/admin/initiatives', icon: <ScheduleOutlined />, label: '治理专项' },
     { key: '/admin/kb', icon: <DatabaseOutlined />, label: '知识库治理审核' },
     { key: '/department/kb', icon: <DatabaseOutlined />, label: '部门文档维护' },
     { key: '/admin/ai-usage', icon: <SafetyOutlined />, label: 'AI 用量与安全' },

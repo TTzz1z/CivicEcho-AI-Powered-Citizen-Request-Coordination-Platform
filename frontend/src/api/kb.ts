@@ -1,4 +1,4 @@
-import { ApiError, api } from './client'
+import { ApiError, api, extractDispositionFilename } from './client'
 import { consumeSseStream, openSseFetch } from './sse'
 import type {
   ApiSuccess, KbChunkPage, KbCitation, KbDocCreatePayload, KbDocFilters, KbDocPage,
@@ -11,14 +11,36 @@ import type {
 
 const BASE = '/kb'
 
+/** Accept only the exact version-bound endpoint for this citation; never forward credentials elsewhere. */
+export function policyPreviewPath(citation: KbCitation): string | null {
+  const version = citation.document_version ?? citation.version
+  if (!citation.preview_url || !Number.isSafeInteger(citation.doc_id) || citation.doc_id <= 0 ||
+      !Number.isSafeInteger(version) || !version || version <= 0) return null
+  try {
+    const url = new URL(citation.preview_url, window.location.origin)
+    if (url.origin !== window.location.origin || url.username || url.password || url.hash ||
+        url.pathname !== `/api/v1/kb/documents/${citation.doc_id}/download` ||
+        url.searchParams.getAll('version').length !== 1 || url.searchParams.get('version') !== String(version) ||
+        [...url.searchParams.keys()].some(key => key !== 'version')) return null
+    return `/kb/documents/${citation.doc_id}/download?version=${version}`
+  } catch { return null }
+}
+
+export async function loadPolicySource(citation: KbCitation, signal?: AbortSignal) {
+  const path = policyPreviewPath(citation)
+  if (!path) throw new Error('原文地址不可用，请阅读引用摘录。')
+  const response = await api.get<Blob>(path, { responseType: 'blob', timeout: 60_000, signal })
+  return { blob: response.data, filename: extractDispositionFilename(response.headers['content-disposition'], citation.title) }
+}
+
 // ===== Documents =====
 
 export async function listKbDocuments(filters: KbDocFilters = {}): Promise<KbDocPage> {
   return (await api.get<ApiSuccess<KbDocPage>>(`${BASE}/documents`, { params: filters })).data.data
 }
 
-export async function getKbDocument(docId: number): Promise<KbDocumentDetail> {
-  return (await api.get<ApiSuccess<KbDocumentDetail>>(`${BASE}/documents/${docId}`)).data.data
+export async function getKbDocument(docId: number, signal?: AbortSignal): Promise<KbDocumentDetail> {
+  return (await api.get<ApiSuccess<KbDocumentDetail>>(`${BASE}/documents/${docId}`, { signal })).data.data
 }
 
 export async function createKbDocument(payload: KbDocCreatePayload): Promise<KbDocument> {

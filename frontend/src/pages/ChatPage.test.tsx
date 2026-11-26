@@ -22,7 +22,8 @@ const defaultResult: OrchestratorStreamDone = {
   degraded: false, degrade_reason: '', rate_limited: false, budget_exceeded: false,
 }
 
-vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ user: authState.user }) }))
+vi.mock('../auth/AuthContext', async importOriginal => ({
+  ...(await importOriginal<typeof import('../auth/AuthContext')>()), useAuth: () => ({ user: authState.user }) }))
 vi.mock('../api/orchestrator', async () => {
   const actual = await vi.importActual<typeof import('../api/orchestrator')>('../api/orchestrator')
   return {

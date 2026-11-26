@@ -64,9 +64,26 @@ export async function streamNotifications(
   return { lastEventId: latestEventId, reason }
 }
 
-export const aftercareKeys={appeals:['aftercare','appeals'] as const,followups:['aftercare','followups'] as const}
-export async function listAppeals(status?:string){return (await api.get<ApiSuccess<AppealPage>>('/appeals',{params:{status,page:1,page_size:100}})).data.data}
+interface AftercareSummary {
+  appeals_by_status: Record<string, number>
+  follow_ups_by_status: Record<string, number>
+}
+
+export const aftercareKeys = {
+  all: ['aftercare'] as const,
+  summary: (userId?: number) => ['aftercare', 'summary', userId] as const,
+  appeals: (userId: number | undefined, page: number, status?: string) => ['aftercare', 'appeals', userId, page, status] as const,
+  followups: (userId: number | undefined, page: number, status?: string) => ['aftercare', 'followups', userId, page, status] as const,
+}
+export async function getAftercareSummary(signal?: AbortSignal) {
+  return (await api.get<ApiSuccess<AftercareSummary>>('/aftercare/summary', { signal })).data.data
+}
+export async function listAppeals(status: string | undefined, page: number, pageSize: number, signal?: AbortSignal) {
+  return (await api.get<ApiSuccess<AppealPage>>('/appeals', { params: { status, page, page_size: pageSize }, signal })).data.data
+}
 export async function createAppeal(ticketId:string,payload:{reason:string;desired_resolution:string}){return (await api.post<ApiSuccess<Appeal>>(`/tickets/${ticketId}/appeals`,payload)).data.data}
 export async function reviewAppeal(id:string,payload:{decision:'approved'|'rejected';review_comment:string;reprocess_instructions?:string}){return (await api.post<ApiSuccess<Appeal>>(`/appeals/${id}/review`,payload)).data.data}
-export async function listFollowUps(status?:string){return (await api.get<ApiSuccess<FollowUpPage>>('/follow-ups',{params:{status,page:1,page_size:100}})).data.data}
+export async function listFollowUps(status: string | undefined, page: number, pageSize: number, signal?: AbortSignal) {
+  return (await api.get<ApiSuccess<FollowUpPage>>('/follow-ups', { params: { status, page, page_size: pageSize }, signal })).data.data
+}
 export async function recordPhoneFollowUp(task:FollowUpTask,payload:{contact_result:string;satisfaction?:string;outcome:string;notes:string}){const ticket=await getTicket(task.ticket_id);return (await api.post<ApiSuccess<FollowUpTask>>(`/follow-ups/${task.id}/phone-record`,{...payload,ticket_version:ticket.version})).data.data}

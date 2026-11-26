@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp } from '../test/render'
+import { getAftercareSummary, listAppeals, listFollowUps } from '../api/aftercare'
 import { AftercarePage } from './AftercarePage'
 
 const authState = { user: { id: 4, role: 'admin', display_name: '管理员' } }
@@ -13,6 +14,10 @@ vi.mock('../api/aftercare', async () => {
   const actual = await vi.importActual<typeof import('../api/aftercare')>('../api/aftercare')
   return {
     ...actual,
+    getAftercareSummary: vi.fn().mockResolvedValue({
+      appeals_by_status: { submitted: 108, rejected: 1 },
+      follow_ups_by_status: { pending: 22, in_progress: 4 },
+    }),
     listFollowUps: vi.fn().mockResolvedValue({
       items: [
         {
@@ -30,7 +35,8 @@ vi.mock('../api/aftercare', async () => {
       page_size: 100,
       total: 1,
     }),
-    listAppeals: vi.fn().mockResolvedValue({
+    listAppeals: vi.fn(async (status?: string, page = 1) => {
+      const result = {
       items: [
         {
           id: 'a1',
@@ -56,9 +62,12 @@ vi.mock('../api/aftercare', async () => {
           updated_at: '2026-07-13T15:00:00Z',
         },
       ],
-      page: 1,
-      page_size: 100,
-      total: 2,
+        page,
+        page_size: 20,
+        total: status === 'rejected' ? 1 : status === 'submitted' ? 108 : 109,
+      }
+      const matching = status ? result.items.filter(item => status.split(',').includes(item.status)) : result.items
+      return { ...result, items: page === 1 ? matching : matching.slice(0, 1).map(item => ({ ...item, id: 'a3', appeal_no: '第二页申诉' })) }
     }),
     reviewAppeal: vi.fn(),
     recordPhoneFollowUp: vi.fn(),
@@ -70,6 +79,10 @@ describe('AftercarePage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     authState.user = { id: 4, role: 'admin', display_name: '管理员' }
+    vi.mocked(getAftercareSummary).mockResolvedValue({
+      appeals_by_status: { submitted: 108, rejected: 1 },
+      follow_ups_by_status: { pending: 22, in_progress: 4 },
+    })
   })
 
   it('shows automatic follow-up and opens appeal review for administrators', async () => {
@@ -98,12 +111,36 @@ describe('AftercarePage', () => {
     // Click top KPI card "申诉待审核" to filter to submitted only
     const kpiStrip = screen.getByLabelText('实时状态统计')
     await userEvent.click(within(kpiStrip).getByRole('button', { name: /申诉待审核/ }))
-    expect(within(listbox).getAllByRole('option')).toHaveLength(1)
+    expect(await screen.findByRole('listbox', { name: '申诉案件列表' })).toBeInTheDocument()
+    expect(within(screen.getByRole('listbox', { name: '申诉案件列表' })).getAllByRole('option')).toHaveLength(1)
     expect(within(detail).getByRole('heading', { name: 'QT2026071400000001-SS-1' })).toBeInTheDocument()
 
     // Switch via Segmented filter to 已驳回
     await userEvent.click(screen.getByText('已驳回', { selector: '.ant-segmented-item-label' }))
-    expect(within(listbox).getAllByRole('option')).toHaveLength(1)
+    expect(await screen.findByRole('listbox', { name: '申诉案件列表' })).toBeInTheDocument()
+    expect(within(screen.getByRole('listbox', { name: '申诉案件列表' })).getAllByRole('option')).toHaveLength(1)
     expect(within(detail).getByRole('heading', { name: 'QT2026071400000002-SS-1' })).toBeInTheDocument()
+  })
+
+  it('renders scoped summary totals independently of pages and sends pagination to the server', async () => {
+    renderApp(<MemoryRouter><AftercarePage /></MemoryRouter>)
+    const summary = within(screen.getByLabelText('实时状态统计'))
+    expect(await summary.findByRole('button', { name: /全部申诉.*109/ })).toBeInTheDocument()
+    expect(summary.getByRole('button', { name: /待回访任务.*26/ })).toBeInTheDocument()
+    await userEvent.click(await screen.findByTitle('2'))
+    expect(await screen.findByRole('heading', { name: '第二页申诉' })).toBeInTheDocument()
+    expect(listAppeals).toHaveBeenLastCalledWith(undefined, 2, 20, expect.any(AbortSignal))
+    await userEvent.click(summary.getByRole('button', { name: /重新办理中/ }))
+    expect(listAppeals).toHaveBeenLastCalledWith('approved,reprocessing', 1, 20, expect.any(AbortSignal))
+  })
+
+  it.each(['citizen', 'department_staff'])('keeps phone tasks hidden for %s', async role => {
+    authState.user = { id: 8, role, display_name: '当前账号' }
+    vi.mocked(getAftercareSummary).mockResolvedValue({ appeals_by_status: {}, follow_ups_by_status: {} })
+    renderApp(<MemoryRouter><AftercarePage /></MemoryRouter>)
+    expect(await screen.findByRole('button', { name: /^全部申诉\s*0$/ }, { timeout: 5_000 })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '自动回访任务' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '审核申诉' })).not.toBeInTheDocument()
+    expect(listFollowUps).not.toHaveBeenCalled()
   })
 })

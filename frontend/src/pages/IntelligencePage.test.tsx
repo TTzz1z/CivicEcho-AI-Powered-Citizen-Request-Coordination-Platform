@@ -13,7 +13,8 @@ const authState = vi.hoisted(() => ({
   user: { id: 2, role: 'agent' as string, display_name: '坐席' },
 }))
 
-vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ user: authState.user }) }))
+vi.mock('../auth/AuthContext', async importOriginal => ({
+  ...(await importOriginal<typeof import('../auth/AuthContext')>()), useAuth: () => ({ user: authState.user }) }))
 vi.mock('../api/admin', async (importOriginal) => ({
   ...await importOriginal<typeof import('../api/admin')>(),
   listCategories: vi.fn().mockResolvedValue([

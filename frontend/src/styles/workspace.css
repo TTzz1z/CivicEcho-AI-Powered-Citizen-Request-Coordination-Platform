@@ -2990,3 +2990,20 @@ button.chat-history-delete { border: 0; padding: 0; background: transparent; cur
     color: #52525b;
   }
 }
+
+@media (max-width: 560px) {
+  .incident-task-card > .ant-card-head > .ant-card-head-wrapper {
+    flex-wrap: wrap;
+    gap: var(--ce-space-2);
+    padding-block: var(--ce-space-2);
+  }
+
+  .incident-task-card .ant-card-head-title {
+    flex-basis: 100%;
+    white-space: normal;
+  }
+
+  .incident-task-card .ant-card-extra {
+    margin-inline-start: 0;
+  }
+}

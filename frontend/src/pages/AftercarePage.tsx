@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Alert, App, Button, Empty, Form, Input, Modal, Radio, Segmented, Select, Space, Spin, Timeline } from 'antd'
+import { Alert, App, Button, Empty, Form, Input, Modal, Pagination, Radio, Segmented, Select, Space, Spin, Timeline } from 'antd'
 import {
   ArrowRightOutlined,
   CheckCircleFilled,
@@ -13,14 +13,25 @@ import {
 } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { aftercareKeys, createAppeal, listAppeals, listFollowUps, recordPhoneFollowUp, reviewAppeal } from '../api/aftercare'
+import { aftercareKeys, createAppeal, getAftercareSummary, listAppeals, listFollowUps, recordPhoneFollowUp, reviewAppeal } from '../api/aftercare'
 import { ApiError } from '../api/client'
+import { ticketKeys } from '../api/tickets'
 import { useAuth } from '../auth/AuthContext'
 import type { Appeal, FollowUpTask } from '../types'
 import { PageHeader } from '../components/PageHeader'
 import { ErrorState } from '../components/ErrorState'
 
 type AppealFilter = 'all' | 'submitted' | 'reprocessing' | 'completed' | 'rejected' | 'finished'
+
+const pageSize = 20
+const appealFilters: Record<AppealFilter, string | undefined> = {
+  all: undefined,
+  submitted: 'submitted',
+  reprocessing: 'approved,reprocessing',
+  completed: 'completed',
+  rejected: 'rejected',
+  finished: 'completed,rejected',
+}
 
 const appealLabels: Record<string, string> = {
   submitted: '待审核',
@@ -97,6 +108,9 @@ export function AftercarePage() {
   const [reviewing, setReviewing] = useState<Appeal | null>(null)
   const [calling, setCalling] = useState<FollowUpTask | null>(null)
   const [appealStatus, setAppealStatus] = useState<AppealFilter>('all')
+  const [appealPage, setAppealPage] = useState(1)
+  const [taskPage, setTaskPage] = useState(1)
+  const [pendingOnly, setPendingOnly] = useState(false)
   const [selectedAppealId, setSelectedAppealId] = useState<string | null>(null)
   const [appealForm] = Form.useForm()
   const [reviewForm] = Form.useForm()
@@ -106,8 +120,43 @@ export function AftercarePage() {
   const canReview = user?.role === 'admin'
   const prefix = roleRoutePrefix(user?.role)
 
-  const appeals = useQuery({ queryKey: aftercareKeys.appeals, queryFn: () => listAppeals() })
-  const tasks = useQuery({ queryKey: aftercareKeys.followups, queryFn: () => listFollowUps(), enabled: canCall })
+  const appealStatusParam = appealFilters[appealStatus]
+  const followUpStatusParam = pendingOnly ? 'pending,in_progress' : undefined
+  const summary = useQuery({
+    queryKey: aftercareKeys.summary(user?.id),
+    queryFn: ({ signal }) => getAftercareSummary(signal),
+    enabled: Boolean(user),
+  })
+  const appeals = useQuery({
+    queryKey: aftercareKeys.appeals(user?.id, appealPage, appealStatusParam),
+    queryFn: ({ signal }) => listAppeals(appealStatusParam, appealPage, pageSize, signal),
+    enabled: Boolean(user),
+  })
+  const tasks = useQuery({
+    queryKey: aftercareKeys.followups(user?.id, taskPage, followUpStatusParam),
+    queryFn: ({ signal }) => listFollowUps(followUpStatusParam, taskPage, pageSize, signal),
+    enabled: canCall,
+  })
+
+  function filterAppeals(status: AppealFilter) {
+    setAppealStatus(status)
+    setAppealPage(1)
+    setSelectedAppealId(null)
+  }
+
+  function filterFollowUps(onlyPending: boolean) {
+    setPendingOnly(onlyPending)
+    setTaskPage(1)
+  }
+
+  const appealPages = appeals.data ? Math.max(1, Math.ceil(appeals.data.total / pageSize)) : undefined
+  const followUpPages = tasks.data ? Math.max(1, Math.ceil(tasks.data.total / pageSize)) : undefined
+  useEffect(() => {
+    if (appealPages !== undefined) setAppealPage(page => Math.min(page, appealPages))
+  }, [appealPages])
+  useEffect(() => {
+    if (followUpPages !== undefined) setTaskPage(page => Math.min(page, followUpPages))
+  }, [followUpPages])
 
   const createMutation = useMutation({
     mutationFn: (values: { ticket_id: string; reason: string; desired_resolution: string }) =>
@@ -116,7 +165,9 @@ export function AftercarePage() {
       message.success('申诉已提交，将进入审核')
       setAppealOpen(false)
       appealForm.resetFields()
-      void qc.invalidateQueries({ queryKey: aftercareKeys.appeals })
+      filterAppeals('all')
+      void qc.invalidateQueries({ queryKey: aftercareKeys.all })
+      void qc.invalidateQueries({ queryKey: ticketKeys.all })
     },
     onError: e => message.error(e instanceof ApiError ? e.message : '提交申诉失败'),
   })
@@ -128,7 +179,8 @@ export function AftercarePage() {
       message.success('申诉审核已完成')
       setReviewing(null)
       reviewForm.resetFields()
-      void qc.invalidateQueries({ queryKey: aftercareKeys.appeals })
+      void qc.invalidateQueries({ queryKey: aftercareKeys.all })
+      void qc.invalidateQueries({ queryKey: ticketKeys.all })
     },
     onError: e => message.error(e instanceof ApiError ? e.message : '审核提交失败'),
   })
@@ -140,52 +192,24 @@ export function AftercarePage() {
       message.success('电话回访记录已保存')
       setCalling(null)
       callForm.resetFields()
-      void qc.invalidateQueries({ queryKey: aftercareKeys.followups })
+      void qc.invalidateQueries({ queryKey: aftercareKeys.all })
+      void qc.invalidateQueries({ queryKey: ticketKeys.all })
     },
     onError: e => message.error(e instanceof ApiError ? e.message : '回访记录保存失败'),
   })
 
-  const allAppeals = appeals.data?.items ?? []
+  const visibleAppeals = appeals.data?.items ?? []
   const allTasks = tasks.data?.items ?? []
-
-  const counts = useMemo(() => {
-    const submitted = allAppeals.filter(a => a.status === 'submitted').length
-    const reprocessing = allAppeals.filter(a => a.status === 'reprocessing' || a.status === 'approved').length
-    const completed = allAppeals.filter(a => a.status === 'completed').length
-    const rejected = allAppeals.filter(a => a.status === 'rejected').length
-    const pendingFollowUps = allTasks.filter(t => t.status === 'pending' || t.status === 'in_progress').length
-    return {
-      totalAppeals: allAppeals.length,
-      submitted,
-      reprocessing,
-      finished: completed + rejected,
-      completed,
-      rejected,
-      pendingFollowUps,
-    }
-  }, [allAppeals, allTasks])
-
-  const visibleAppeals = useMemo(() => {
-    if (appealStatus === 'all') return allAppeals
-    if (appealStatus === 'finished') return allAppeals.filter(item => item.status === 'completed' || item.status === 'rejected')
-    if (appealStatus === 'reprocessing') return allAppeals.filter(item => item.status === 'reprocessing' || item.status === 'approved')
-    return allAppeals.filter(item => item.status === appealStatus)
-  }, [allAppeals, appealStatus])
-
-  useEffect(() => {
-    if (!visibleAppeals.length) {
-      setSelectedAppealId(null)
-      return
-    }
-    if (!selectedAppealId || !visibleAppeals.some(a => a.id === selectedAppealId)) {
-      setSelectedAppealId(visibleAppeals[0].id)
-    }
-  }, [visibleAppeals, selectedAppealId])
-
-  const selectedAppeal = useMemo(
-    () => visibleAppeals.find(a => a.id === selectedAppealId) ?? visibleAppeals[0] ?? null,
-    [visibleAppeals, selectedAppealId],
-  )
+  const appealCounts = summary.data?.appeals_by_status ?? {}
+  const followUpCounts = summary.data?.follow_ups_by_status ?? {}
+  const counts = {
+    totalAppeals: Object.values(appealCounts).reduce((total, count) => total + count, 0),
+    submitted: appealCounts.submitted ?? 0,
+    reprocessing: (appealCounts.approved ?? 0) + (appealCounts.reprocessing ?? 0),
+    finished: (appealCounts.completed ?? 0) + (appealCounts.rejected ?? 0),
+    pendingFollowUps: (followUpCounts.pending ?? 0) + (followUpCounts.in_progress ?? 0),
+  }
+  const selectedAppeal = visibleAppeals.find(a => a.id === selectedAppealId) ?? visibleAppeals[0] ?? null
 
   const segmentedValue = appealStatus === 'finished' ? 'all' : appealStatus
 
@@ -196,8 +220,11 @@ export function AftercarePage() {
           label: '待回访任务',
           value: counts.pendingFollowUps,
           tone: 'warn' as const,
-          active: false,
-          onClick: () => document.getElementById('follow-up-heading')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+          active: pendingOnly,
+          onClick: () => {
+            filterFollowUps(!pendingOnly)
+            document.getElementById('follow-up-heading')?.scrollIntoView({ block: 'start' })
+          },
         },
         {
           key: 'submitted',
@@ -205,7 +232,7 @@ export function AftercarePage() {
           value: counts.submitted,
           tone: 'warn' as const,
           active: appealStatus === 'submitted',
-          onClick: () => setAppealStatus('submitted'),
+          onClick: () => filterAppeals('submitted'),
         },
         {
           key: 'reprocessing',
@@ -213,7 +240,7 @@ export function AftercarePage() {
           value: counts.reprocessing,
           tone: 'flow' as const,
           active: appealStatus === 'reprocessing',
-          onClick: () => setAppealStatus('reprocessing'),
+          onClick: () => filterAppeals('reprocessing'),
         },
         {
           key: 'all',
@@ -221,7 +248,7 @@ export function AftercarePage() {
           value: counts.totalAppeals,
           tone: 'ink' as const,
           active: appealStatus === 'all',
-          onClick: () => setAppealStatus('all'),
+          onClick: () => filterAppeals('all'),
         },
       ]
     : [
@@ -231,7 +258,7 @@ export function AftercarePage() {
           value: counts.totalAppeals,
           tone: 'ink' as const,
           active: appealStatus === 'all',
-          onClick: () => setAppealStatus('all'),
+          onClick: () => filterAppeals('all'),
         },
         {
           key: 'submitted',
@@ -239,7 +266,7 @@ export function AftercarePage() {
           value: counts.submitted,
           tone: 'warn' as const,
           active: appealStatus === 'submitted',
-          onClick: () => setAppealStatus('submitted'),
+          onClick: () => filterAppeals('submitted'),
         },
         {
           key: 'reprocessing',
@@ -247,7 +274,7 @@ export function AftercarePage() {
           value: counts.reprocessing,
           tone: 'flow' as const,
           active: appealStatus === 'reprocessing',
-          onClick: () => setAppealStatus('reprocessing'),
+          onClick: () => filterAppeals('reprocessing'),
         },
         {
           key: 'finished',
@@ -255,7 +282,7 @@ export function AftercarePage() {
           value: counts.finished,
           tone: 'ok' as const,
           active: appealStatus === 'finished',
-          onClick: () => setAppealStatus('finished'),
+          onClick: () => filterAppeals('finished'),
         },
       ]
 
@@ -273,7 +300,8 @@ export function AftercarePage() {
         }
       />
 
-      <section className="aftercare-kpi-strip" aria-label="实时状态统计">
+      {summary.isError && <ErrorState error={summary.error} retry={() => { void summary.refetch() }} />}
+      <section className="aftercare-kpi-strip" aria-label="实时状态统计" aria-busy={summary.isPending}>
         {kpiCards.map(card => (
           <button
             key={card.key}
@@ -283,7 +311,7 @@ export function AftercarePage() {
             onClick={card.onClick}
           >
             <span className="aftercare-kpi-label">{card.label}</span>
-            <strong className="aftercare-kpi-value">{card.value}</strong>
+            <strong className="aftercare-kpi-value">{summary.data ? card.value : '—'}</strong>
           </button>
         ))}
       </section>
@@ -302,10 +330,11 @@ export function AftercarePage() {
             </div>
             <span className="aftercare-count-pill">
               <PhoneOutlined aria-hidden="true" />
-              <span>{tasks.data?.total || 0} 个任务</span>
+              <span>{tasks.data?.total ?? '—'} 个任务</span>
             </span>
           </div>
 
+          {pendingOnly && <Button onClick={() => filterFollowUps(false)}>显示全部回访</Button>}
           {tasks.isError ? (
             <ErrorState error={tasks.error} retry={() => { void tasks.refetch() }} />
           ) : tasks.isLoading ? (
@@ -372,9 +401,13 @@ export function AftercarePage() {
             <div className="surface aftercare-empty">
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="暂无回访任务（工单处理完成后 48 小时内自动生成）"
+                description={pendingOnly ? '暂无待回访任务' : '暂无回访任务（工单处理完成后 48 小时内自动生成）'}
               />
             </div>
+          )}
+          {tasks.data && tasks.data.total > pageSize && (
+            <Pagination aria-label="回访任务分页" size="small" current={taskPage} pageSize={pageSize}
+              total={tasks.data.total} onChange={setTaskPage} showSizeChanger={false} />
           )}
         </section>
       )}
@@ -387,7 +420,7 @@ export function AftercarePage() {
           </div>
           <span className="aftercare-count-pill">
             <RedoOutlined aria-hidden="true" />
-            <span>{visibleAppeals.length} / {appeals.data?.total || 0} 条申诉</span>
+            <span>{appeals.data?.total ?? '—'} 条申诉</span>
           </span>
         </div>
 
@@ -403,10 +436,10 @@ export function AftercarePage() {
               { label: '申诉处理完成', value: 'completed' },
               { label: '已驳回', value: 'rejected' },
             ]}
-            onChange={v => setAppealStatus(v as AppealFilter)}
+            onChange={v => filterAppeals(v as AppealFilter)}
           />
           {appealStatus === 'finished' && (
-            <button type="button" className="appeal-filter-reset" onClick={() => setAppealStatus('all')}>
+            <button type="button" className="appeal-filter-reset" onClick={() => filterAppeals('all')}>
               当前筛选：已办结与驳回 ×
             </button>
           )}
@@ -591,6 +624,13 @@ export function AftercarePage() {
             </aside>
           </div>
         )}
+        {appeals.data && appeals.data.total > pageSize && (
+          <Pagination aria-label="申诉记录分页" size="small" current={appealPage} pageSize={pageSize}
+            total={appeals.data.total} showSizeChanger={false} onChange={page => {
+              setAppealPage(page)
+              setSelectedAppealId(null)
+            }} />
+        )}
       </section>
 
       <Modal
@@ -603,7 +643,7 @@ export function AftercarePage() {
         width={560}
         destroyOnHidden
       >
-        <Form form={appealForm} layout="vertical" onFinish={values => createMutation.mutate(values)}>
+        <Form form={appealForm} layout="vertical" scrollToFirstError={{ focus: true }} onFinish={values => createMutation.mutate(values)}>
           <Alert
             type="warning"
             showIcon
@@ -649,7 +689,7 @@ export function AftercarePage() {
       >
         <Form
           form={reviewForm}
-          layout="vertical"
+          layout="vertical" scrollToFirstError={{ focus: true }}
           initialValues={{ decision: 'approved' }}
           onFinish={values => reviewMutation.mutate(values)}
         >
@@ -694,7 +734,7 @@ export function AftercarePage() {
       >
         <Form
           form={callForm}
-          layout="vertical"
+          layout="vertical" scrollToFirstError={{ focus: true }}
           initialValues={{ contact_result: 'reached', outcome: 'confirmed', satisfaction: 'satisfied' }}
           onFinish={values => callMutation.mutate(values)}
         >

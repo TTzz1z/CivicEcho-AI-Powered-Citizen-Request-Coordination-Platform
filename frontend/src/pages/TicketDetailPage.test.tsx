@@ -20,7 +20,8 @@ const authState = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('../auth/AuthContext', () => ({
+vi.mock('../auth/AuthContext', async importOriginal => ({
+  ...(await importOriginal<typeof import('../auth/AuthContext')>()),
   useAuth: () => ({ user: authState.user }),
 }))
 

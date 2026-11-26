@@ -6,11 +6,12 @@ import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 const previewWidth = 1200
 const previewPixels = 3_000_000
 
-export default function AttachmentPdfPreview({ file, filename }: { file: Blob; filename: string }) {
+export default function AttachmentPdfPreview({ file, filename, startPage = 1 }: { file: Blob; filename: string; startPage?: number }) {
   const [document, setDocument] = useState<PDFDocumentProxy | null>(null)
   const [page, setPage] = useState(1)
   const [error, setError] = useState(false)
   const [rendering, setRendering] = useState(true)
+  const [pageAdjusted, setPageAdjusted] = useState(false)
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
@@ -28,7 +29,12 @@ export default function AttachmentPdfPreview({ file, filename }: { file: Blob; f
         maxImageSize: 16_000_000,
       })
       const loaded = await task.promise
-      if (!disposed) setDocument(loaded)
+      if (!disposed) {
+        const requested = Number.isSafeInteger(startPage) && startPage > 0 ? startPage : 1
+        setPage(Math.min(requested, loaded.numPages))
+        setPageAdjusted(requested > loaded.numPages)
+        setDocument(loaded)
+      }
     }
 
     void load().catch(() => { if (!disposed) setError(true) })
@@ -36,7 +42,7 @@ export default function AttachmentPdfPreview({ file, filename }: { file: Blob; f
       disposed = true
       void task?.destroy().catch(() => undefined)
     }
-  }, [file])
+  }, [file, startPage])
 
   useEffect(() => {
     if (!document) return
@@ -67,6 +73,7 @@ export default function AttachmentPdfPreview({ file, filename }: { file: Blob; f
   }, [document, page])
 
   return <>
+    {pageAdjusted && <Alert type="info" showIcon message="引用页码超出文件范围，已显示最后一页。" />}
     {document && <Space wrap className="attachment-preview-controls">
       <Button disabled={page === 1 || rendering} onClick={() => setPage(page - 1)}>上一页</Button>
       <span role="status">第 {page} 页，共 {document.numPages} 页</span>

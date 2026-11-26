@@ -1,8 +1,52 @@
-import { Alert, Button, Collapse, Drawer, Skeleton, Space, Tag, Typography } from 'antd'
+import { Alert, Button, Collapse, Drawer, Skeleton, Space, Spin, Tag, Typography } from 'antd'
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
-import { getKbDocument } from '../api/kb'
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { getKbDocument, loadPolicySource, policyPreviewPath } from '../api/kb'
+import { triggerBlobDownload } from '../api/client'
+import { useOptionalAuth } from '../auth/AuthContext'
 import type { KbCitation } from '../types'
+
+const PdfPreview = lazy(() => import('./AttachmentPdfPreview'))
+
+class PreviewBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  render() {
+    return this.state.failed ? <Alert type="warning" showIcon title="PDF 查看器加载失败，请下载原文查看。" /> : this.props.children
+  }
+}
+
+function citationPages(citation: KbCitation) {
+  const start = citation.page_start
+  const end = citation.page_end
+  if (!Number.isSafeInteger(start) || !start || start < 1) return null
+  return Number.isSafeInteger(end) && end && end > start ? `第 ${start}–${end} 页` : `第 ${start} 页`
+}
+
+function PolicySourcePreview({ citation }: { citation: KbCitation }) {
+  const [file, setFile] = useState<{ blob: Blob; filename: string } | null>(null)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    const request = new AbortController()
+    void loadPolicySource(citation, request.signal).then(result => {
+      if (!request.signal.aborted) setFile(result)
+    }).catch(cause => {
+      if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : '原文加载失败')
+    })
+    return () => request.abort()
+  }, [citation, attempt])
+  if (error) return <Alert type="warning" showIcon title={error} description="仍可阅读引用摘录。"
+    action={<Button aria-label="重试" onClick={() => { setError(''); setAttempt(value => value + 1) }}>重试</Button>} />
+  if (!file) return <Spin aria-label="正在加载政策原文" />
+  const isPdf = file.blob.type.split(';')[0].trim().toLowerCase() === 'application/pdf'
+  return <div data-testid="policy-source-preview">
+    <Button onClick={() => triggerBlobDownload(file.blob, file.filename)} style={{ marginBottom: 12 }}>下载原文</Button>
+    {isPdf ? <PreviewBoundary><Suspense fallback={<Spin aria-label="正在加载 PDF 查看器" />}>
+      <PdfPreview file={file.blob} filename={file.filename} startPage={citation.page_start ?? 1} />
+    </Suspense></PreviewBoundary> : <Alert type="info" showIcon title="此文件类型暂不支持预览，可下载原文查看。" />}
+  </div>
+}
 
 /** True when a citation has the four required evidence fields (or usable fallbacks). */
 export function isCompleteCitation(c: KbCitation): boolean {
@@ -57,16 +101,17 @@ function CitationDetail({ citation }: { citation: KbCitation }) {
         {citation.effective_at && <Tag>生效：{citation.effective_at.slice(0, 10)}</Tag>}
         {citation.expires_at && <Tag>有效至：{citation.expires_at.slice(0, 10)}</Tag>}
         {citation.kb_type && <Tag>{kbTypeLabel(citation.kb_type)}</Tag>}
-        {citation.version != null && <Tag>v{citation.version}</Tag>}
+        {(citation.document_version ?? citation.version) != null && <Tag>版本：v{citation.document_version ?? citation.version}</Tag>}
+        {citationPages(citation) && <Tag>{citationPages(citation)}</Tag>}
       </Space>
     </div>
   )
 }
 
-function CitationDocument({ citation }: { citation: KbCitation }) {
+function CitationDocument({ citation, scope }: { citation: KbCitation; scope: string }) {
   const document = useQuery({
-    queryKey: ['citation-document', citation.doc_id],
-    queryFn: () => getKbDocument(citation.doc_id),
+    queryKey: ['citation-document', scope, citation.doc_id],
+    queryFn: ({ signal }) => getKbDocument(citation.doc_id, signal),
     retry: false,
   })
   if (document.isPending) return <Skeleton active paragraph={{ rows: 2 }} />
@@ -105,7 +150,16 @@ export function PolicyCitations({
   compact?: boolean
   canReadDocument?: boolean
 }) {
+  const auth = useOptionalAuth()
+  const scope = auth ? `${auth.user?.id ?? 'guest'}:${auth.user?.role ?? 'guest'}` : 'standalone'
+  return <PolicyCitationsContent key={scope} citations={citations} noEvidence={noEvidence} compact={compact} canReadDocument={canReadDocument && (!auth || Boolean(auth.user))} scope={scope} />
+}
+
+function PolicyCitationsContent({ citations, noEvidence, compact, canReadDocument, scope }: {
+  citations?: KbCitation[] | null; noEvidence: boolean; compact: boolean; canReadDocument: boolean; scope: string
+}) {
   const [selected, setSelected] = useState<KbCitation | null>(null)
+  const [preview, setPreview] = useState(false)
   const items = filterDisplayCitations(citations, noEvidence)
   if (!items.length) return null
 
@@ -128,6 +182,8 @@ export function PolicyCitations({
                 <Typography.Text strong>{c.title}</Typography.Text>
                 {c.doc_number && <Typography.Text type="secondary">{c.doc_number}</Typography.Text>}
                 {authority && <Tag>{authority}</Tag>}
+                {(c.document_version ?? c.version) != null && <Tag>版本：v{c.document_version ?? c.version}</Tag>}
+                {citationPages(c) && <Tag>{citationPages(c)}</Tag>}
                 <Tag color="green">有效</Tag>
               </Space>
             ),
@@ -138,10 +194,13 @@ export function PolicyCitations({
           }
         })}
       />
-      <Drawer title={selected?.title ?? '引用详情'} open={Boolean(selected)} size="min(480px, 100vw)" onClose={() => setSelected(null)}>
+      <Drawer title={selected?.title ?? '引用详情'} open={Boolean(selected)} size={preview ? 'min(800px, 100vw)' : 'min(480px, 100vw)'} onClose={() => { setPreview(false); setSelected(null) }}>
         {selected && <>
           <CitationDetail citation={selected} />
-          {canReadDocument && selected.doc_id > 0 && <CitationDocument citation={selected} />}
+          {canReadDocument && selected.doc_id > 0 && <CitationDocument scope={scope} citation={selected} />}
+          {canReadDocument && policyPreviewPath(selected) && <div style={{ marginTop: 16 }}>
+            {!preview ? <Button type="primary" onClick={() => setPreview(true)}>预览政策原文</Button> : <PolicySourcePreview citation={selected} />}
+          </div>}
         </>}
       </Drawer>
     </div>

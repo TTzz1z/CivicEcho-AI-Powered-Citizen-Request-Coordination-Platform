@@ -10,7 +10,7 @@ AI 提供带来源引用的政策答复、工单草稿和办件建议（全程 `
 | --- | --- | --- |
 | 数据库与迁移 | PostgreSQL 16 + `pgvector` HNSW + `pg_trgm` GIN，Alembic **`0038 (head)`**（无模型漂移） | [数据库设计](docs/database-design.md) |
 | 后端回归与静态门禁 | 隔离 PostgreSQL 上 pytest **299 项通过**，CI 的 Ruff 静态规则通过，`alembic check` 无差异 | [后端工作流与验收](docs/BACKEND_WORKFLOW.md) |
-| 前端回归 | TypeScript 类型检查通过，Vitest **126 项通过**，Chromium E2E **73 项通过**，含 `VITE_DEMO_MODE=false` 的生产入口检查 | [测试门禁](docs/TESTING.md) · [浏览器验收](docs/TEST_READY.md) |
+| 前端回归 | TypeScript 类型检查通过，Vitest **135 项通过**，Chromium E2E **76 项通过**，含 `VITE_DEMO_MODE=false` 的生产入口检查 | [工作台业务回归](docs/BACKEND_WORKFLOW.md) · [测试门禁](docs/TESTING.md) |
 | 知识库与真模型评测 | 已发布向量 **67/67**；15 题真模型评测（DeepSeek + SiliconFlow）检索命中率 **90.0%**、引用正确率 **86.7%**、拒答正确率 **93.3%**；99 题离线零异常 | [RAG 评测](docs/RAG_EVALUATION.md) |
 | 容量与准生产演练 | 1,200 工单 / 1,200 分块 1,200 次采样全 200（单并发 p95 **11.5–37.0 ms**）；7 服务隔离生产栈（Caddy + SeaweedFS + ClamAV）HTTPS、`/docs` 404、EICAR 422 拦截及损坏备份拦截恢复全通过 | [容量基线](docs/PERFORMANCE_BASELINE.md) · [生产演练](docs/PRODUCTION_ACCEPTANCE.md) |
 

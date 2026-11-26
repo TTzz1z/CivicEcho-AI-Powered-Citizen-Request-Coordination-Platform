@@ -68,7 +68,7 @@ describe('CitizenPreReview', () => {
     expect(await screen.findByDisplayValue('草稿中的路灯报修问题')).toBeInTheDocument()
 
     const topGroup = screen.getByRole('radiogroup', { name: '诉求类型' })
-    expect(within(topGroup).getByRole('radio', { name: '求助' })).toHaveAttribute('aria-checked', 'true')
+    await waitFor(() => expect(within(topGroup).getByRole('radio', { name: '求助' })).toHaveAttribute('aria-checked', 'true'))
   })
 
   it('uses directly editable controls without pencil buttons and submits edited values', async () => {

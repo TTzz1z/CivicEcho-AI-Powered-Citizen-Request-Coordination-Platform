@@ -26,6 +26,9 @@ const AgentPolicyPage=lazy(()=>import('../pages/AgentPolicyPage').then(m=>({defa
 const DepartmentKbPage=lazy(()=>import('../pages/DepartmentKbPage').then(m=>({default:m.DepartmentKbPage})))
 const AdminKbPage=lazy(()=>import('../pages/AdminKbPage').then(m=>({default:m.AdminKbPage})))
 const AdminAiUsagePage=lazy(()=>import('../pages/AdminAiUsagePage').then(m=>({default:m.AdminAiUsagePage})))
+const IncidentListPage=lazy(()=>import('../pages/IncidentListPage').then(m=>({default:m.IncidentListPage})))
+const IncidentDetailPage=lazy(()=>import('../pages/IncidentDetailPage').then(m=>({default:m.IncidentDetailPage})))
+const InitiativesPage=lazy(()=>import('../pages/InitiativesPage').then(m=>({default:m.InitiativesPage})))
 const loading=<PageLoading/>
 
 export function AppRoutes(){return <Suspense fallback={loading}><Routes>
@@ -35,6 +38,20 @@ export function AppRoutes(){return <Suspense fallback={loading}><Routes>
     <Route element={<RequireRole roles={['citizen']}/>}><Route path="/citizen/chat" element={<ChatPage/>}/><Route path="/citizen/tickets" element={<TicketsPage/>}/><Route path="/citizen/tickets/:ticketId" element={<TicketDetailPage/>}/><Route path="/citizen/policy" element={<CitizenPolicyPage/>}/><Route path="/citizen/intelligence" element={<IntelligencePage/>}/><Route path="/citizen/notifications" element={<NotificationsPage/>}/><Route path="/citizen/aftercare" element={<AftercarePage/>}/></Route>
     <Route element={<RequireRole roles={['agent']}/>}><Route path="/agent/tickets" element={<TicketsPage/>}/><Route path="/agent/tickets/:ticketId" element={<TicketDetailPage/>}/><Route path="/agent/policy" element={<AgentPolicyPage/>}/><Route path="/agent/intelligence" element={<IntelligencePage/>}/><Route path="/agent/notifications" element={<NotificationsPage/>}/><Route path="/agent/aftercare" element={<AftercarePage/>}/></Route>
     <Route element={<RequireRole roles={['department_staff', 'admin']}/>}><Route path="/department/tickets" element={<TicketsPage/>}/><Route path="/department/tickets/:ticketId" element={<TicketDetailPage/>}/><Route path="/department/kb" element={<DepartmentKbPage/>}/><Route path="/department/intelligence" element={<IntelligencePage/>}/><Route path="/department/notifications" element={<NotificationsPage/>}/><Route path="/department/aftercare" element={<AftercarePage/>}/></Route>
+    <Route element={<RequireRole roles={['agent']}/>}>
+      <Route path="/agent/incidents" element={<IncidentListPage/>}/>
+      <Route path="/agent/incidents/:incidentId" element={<IncidentDetailPage/>}/>
+    </Route>
+    <Route element={<RequireRole roles={['department_staff']}/>}>
+      <Route path="/department/incidents" element={<IncidentListPage/>}/>
+      <Route path="/department/incidents/:incidentId" element={<IncidentDetailPage/>}/>
+      <Route path="/department/initiatives" element={<InitiativesPage/>}/>
+    </Route>
+    <Route element={<RequireRole roles={['admin']}/>}>
+      <Route path="/admin/incidents" element={<IncidentListPage/>}/>
+      <Route path="/admin/incidents/:incidentId" element={<IncidentDetailPage/>}/>
+      <Route path="/admin/initiatives" element={<InitiativesPage/>}/>
+    </Route>
     <Route element={<RequireRole roles={['admin']}/>}><Route path="/admin/dashboard" element={<DashboardPage/>}/><Route path="/admin/tickets" element={<TicketsPage/>}/><Route path="/admin/tickets/:ticketId" element={<TicketDetailPage/>}/><Route path="/admin/kb" element={<AdminKbPage/>}/><Route path="/admin/ai-usage" element={<AdminAiUsagePage/>}/><Route path="/admin/intelligence" element={<IntelligencePage/>}/><Route path="/admin/notifications" element={<NotificationsPage/>}/><Route path="/admin/aftercare" element={<AftercarePage/>}/><Route path="/admin/categories" element={<CategoriesPage/>}/><Route path="/admin/users" element={<UsersPage/>}/><Route path="/admin/departments" element={<DepartmentsPage/>}/><Route path="/admin/audit" element={<AuditPage/>}/></Route>
   </Route></Route><Route path="*" element={<NotFoundPage/>}/>
 </Routes></Suspense>}

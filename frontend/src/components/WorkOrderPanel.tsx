@@ -52,8 +52,9 @@ export function WorkOrderPanel({ticket,user,onChanged,collapseCompleted=false}:{
   const staff=useQuery({queryKey:['department-staff',staffDepartment],queryFn:()=>listDepartmentStaff(staffDepartment!),enabled:!!staffDepartment&&user.role!=='citizen'})
   const primary=ticket.work_orders.find(x=>x.task_type==='primary'&&['pending','processing','submitted'].includes(x.status))
   const editable = !['resolved', 'closed', 'rejected'].includes(ticket.status)
-  const canCreate=['agent','admin'].includes(user.role)&&['accepted','assigned','processing'].includes(ticket.status)
-  const canSummarize=ticket.collaboration_status==='awaiting_summary'&&(
+  const sharedIncident = Boolean(ticket.incident)
+  const canCreate=!sharedIncident&&['agent','admin'].includes(user.role)&&['accepted','assigned','processing'].includes(ticket.status)
+  const canSummarize=!sharedIncident&&ticket.collaboration_status==='awaiting_summary'&&(
     user.role==='admin'||(user.role==='department_staff'&&!!primary&&primary.department_id===user.department_id&&(primary.assignee_user_id==null||primary.assignee_user_id===user.id))
   )
   // P0-A: only agents (and admin as fallback) can review-resolve or return to department.
@@ -101,16 +102,16 @@ export function WorkOrderPanel({ticket,user,onChanged,collapseCompleted=false}:{
   return <Card className="surface detail-card collaboration-panel" style={{marginTop:20}} title={<Space><ApartmentOutlined/>部门协同任务<Tag color={ticket.collaboration_status==='disputed'?'red':ticket.collaboration_status==='completed'?'green':'cyan'}>{collaborationLabels[ticket.collaboration_status]}</Tag></Space>} extra={<Space wrap>
     {canCreate&&<Button type="primary" icon={<TeamOutlined/>} onClick={()=>open('create')}>新增任务</Button>}
     {canSummarize&&<Button type="primary" icon={<CheckCircleOutlined/>} onClick={()=>open('summarize')}>汇总最终答复</Button>}
-    {canReviewResolve&&<Button type="primary" icon={<CheckCircleOutlined/>} onClick={()=>open('review_resolve')}>审核办结</Button>}
-    {canReviewResolve&&<Button icon={<RollbackOutlined/>} onClick={()=>open('return_to_department')}>退回部门</Button>}
-    {editable&&user.role!=='citizen'&&ticket.collaboration_status!=='disputed'&&ticket.collaboration_status!=='awaiting_review'&&ticket.work_orders.length>0&&<Button danger onClick={()=>open('dispute')}>归属争议</Button>}
+    {canReviewResolve&&<Button type="primary" icon={<CheckCircleOutlined aria-hidden/>} onClick={()=>open('review_resolve')}>审核办结</Button>}
+    {canReviewResolve&&!sharedIncident&&primary&&<Button icon={<RollbackOutlined/>} onClick={()=>open('return_to_department')}>退回部门</Button>}
+    {editable&&!sharedIncident&&user.role!=='citizen'&&ticket.collaboration_status!=='disputed'&&ticket.collaboration_status!=='awaiting_review'&&ticket.work_orders.length>0&&<Button danger onClick={()=>open('dispute')}>归属争议</Button>}
     {editable&&user.role==='admin'&&ticket.collaboration_status==='disputed'&&<Button danger type="primary" onClick={()=>open('resolve_dispute')}>协调争议</Button>}
   </Space>}>
     {ticket.collaboration_status==='awaiting_dispatch'&&<Alert showIcon type="warning" message="主办部门已退回，等待坐席重新派发" description={ticket.dispatch_return_reason} style={{marginBottom:16}}/>}
-    {ticket.collaboration_status==='awaiting_review'&&<Alert showIcon type="info" message="主办部门已提交答复，等待坐席审核办结" style={{marginBottom:16}}/>}
+    {ticket.collaboration_status==='awaiting_review'&&<Alert showIcon type="info" message={sharedIncident ? '逐单答复已准备，等待坐席审核发布' : '主办部门已提交答复，等待坐席审核办结'} style={{marginBottom:16}}/>}
     {ticket.collaboration_status==='disputed'&&<Alert showIcon type="error" message="责任归属存在争议" description={ticket.dispute_reason} style={{marginBottom:16}}/>}
     {ticket.dispute_resolution&&<Alert showIcon type="success" message="管理员协调结论" description={ticket.dispute_resolution} style={{marginBottom:16}}/>}
-    {!ticket.work_orders.length?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚未创建部门处置任务"/>:(() => {
+    {!ticket.work_orders.length?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sharedIncident ? '共同处置任务请在事件详情查看' : '尚未创建部门处置任务'}/>:(() => {
       const isActive=(status:string)=>['pending','processing','returned','submitted'].includes(status)
       const activeOrders=ticket.work_orders.filter(o=>isActive(o.status))
       const earlierOrders=ticket.work_orders.filter(o=>!isActive(o.status))

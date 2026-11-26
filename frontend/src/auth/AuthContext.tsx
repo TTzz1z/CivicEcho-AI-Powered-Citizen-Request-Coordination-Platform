@@ -62,3 +62,4 @@ export function AuthProvider({children}:{children:ReactNode}){
   return <AuthContext.Provider value={{user,loading,refresh,logout}}>{children}</AuthContext.Provider>
 }
 export function useAuth(){const value=useContext(AuthContext);if(!value)throw new Error('useAuth must be inside AuthProvider');return value}
+export function useOptionalAuth(){return useContext(AuthContext)}

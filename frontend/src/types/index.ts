@@ -64,6 +64,7 @@ export interface TicketResolutionDraft {
 export interface TicketDetail extends Ticket {
   history: TicketHistory[]; feedbacks: TicketFeedback[]; work_orders: WorkOrder[];
   review_draft?: TicketResolutionDraft | null;
+  incident?: { id?:string; version?:number; status:string; title?:string; result_version?:number|null } | null;
   aftercare_events?: { kind: 'follow_up'|'appeal_rejected'|'appeal_completed'; created_at: string; handling_round?: number | null }[];
 }
 export type AttachmentType = 'citizen_material'|'site_photo'|'official_document'|'processing_proof'|'other'
@@ -184,6 +185,8 @@ export interface KbCitation {
   status?: string | null; version?: number | null
   is_expired: boolean; excerpt?: string
   chunk_index?: number | null; score?: number
+  page_start?: number | null; page_end?: number | null
+  document_version?: number | null; preview_url?: string | null
 }
 export interface KbRagAnswer {
   answer: string; citations: KbCitation[]

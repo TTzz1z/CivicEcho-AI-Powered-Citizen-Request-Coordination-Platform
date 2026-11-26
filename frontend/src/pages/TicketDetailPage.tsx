@@ -1,3 +1,4 @@
+import { aftercareKeys } from '../api/aftercare'
 import { Alert, App, Button, Card, Collapse, Descriptions, Divider, Form, Input, Modal, Select, Space, Switch, Typography } from 'antd'
 import { BellOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, EditOutlined, PrinterOutlined, SendOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -18,6 +19,7 @@ import { PageHeader } from '../components/PageHeader'
 import { TicketStatusTag } from '../components/TicketStatusTag'
 import { AttachmentPanel } from '../components/AttachmentPanel'
 import { WorkOrderPanel } from '../components/WorkOrderPanel'
+import { TicketIncidentPanel } from '../components/TicketIncidentPanel'
 import { AiCaseAssistant } from '../components/AiCaseAssistant'
 import { TicketLifecycle } from '../components/TicketLifecycle'
 import { WorkspaceLoading } from '../components/WorkspaceState'
@@ -116,12 +118,13 @@ export function TicketDetailPage(){
       if(active==='submit_supplement') return submitTicketSupplement(t.ticket_id,{version:t.version,remark,supplement_content:v.supplement_content!})
       return ticketAction(t.ticket_id,active as 'process'|'note',t.version,remark)
     },
-    onSuccess:()=>{message.success('操作已完成，工单数据已刷新');setActive(null);form.resetFields();void qc.invalidateQueries({queryKey:ticketKeys.all});void qc.invalidateQueries({queryKey:ticketKeys.detail(ticketId)})},
+    onSuccess:()=>{message.success('操作已完成，工单数据已刷新');setActive(null);form.resetFields();void qc.invalidateQueries({queryKey:ticketKeys.all});void qc.invalidateQueries({queryKey:ticketKeys.detail(ticketId)});void qc.invalidateQueries({queryKey:aftercareKeys.all})},
     onError:e=>{if(e instanceof ApiError&&e.status===409){message.warning('数据已被他人更新，已为你加载最新工单');void qc.invalidateQueries({queryKey:ticketKeys.detail(ticketId)})}else message.error(e instanceof Error?e.message:'操作失败')},
   })
   if(query.isLoading)return <WorkspaceLoading label="正在加载工单详情" />
   if(query.isError||!query.data)return <ErrorState error={query.error} retry={()=>query.refetch()}/>
   const t=query.data; let actions=allowedActions(user?.role,t.status);if(t.sla_paused_at)actions=actions.map(a=>a==='pause_sla'?'resume_sla':a)
+  if(t.incident)actions=actions.filter(action=>!['assign','process'].includes(action))
   const isMultiDepartment=t.work_orders.length>1||t.work_orders.some(order=>order.task_type!=='primary')
   if(isMultiDepartment&&['department_staff','admin'].includes(user?.role||''))actions=actions.filter(a=>!['process','note'].includes(a))
   if(['agent','admin'].includes(user?.role||'')&&['pending','accepted'].includes(t.status)&&t.collaboration_status!=='awaiting_citizen')actions.push('request_supplement')
@@ -199,9 +202,10 @@ export function TicketDetailPage(){
       <Card title="办理时间线" className="surface detail-card ticket-lifecycle-card">
         <TicketLifecycle ticket={t} showWorkOrders={!isCitizen} />
       </Card>
+      {user && <TicketIncidentPanel ticket={t} user={user}/>}
       {!isCitizen && (
         <section id="department-work-orders" className="ticket-work-orders" aria-label="部门协同任务">
-          <WorkOrderPanel ticket={t} user={user!} onChanged={()=>{void qc.invalidateQueries({queryKey:ticketKeys.all});void qc.invalidateQueries({queryKey:ticketKeys.detail(ticketId)})}} collapseCompleted/>
+          <WorkOrderPanel ticket={t} user={user!} onChanged={()=>{void qc.invalidateQueries({queryKey:ticketKeys.all});void qc.invalidateQueries({queryKey:ticketKeys.detail(ticketId)});void qc.invalidateQueries({queryKey:aftercareKeys.all})}} collapseCompleted/>
         </section>
       )}
 

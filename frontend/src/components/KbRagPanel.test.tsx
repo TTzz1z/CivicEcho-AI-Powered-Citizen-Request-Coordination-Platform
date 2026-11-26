@@ -8,7 +8,8 @@ import { KbRagPanel, QUICK_POLICY_QUESTIONS } from './KbRagPanel'
 
 const kb = vi.hoisted(() => ({ stream: vi.fn(), feedback: vi.fn() }))
 vi.mock('../api/kb', () => ({ streamRagQuery: kb.stream, submitKbFeedback: kb.feedback }))
-vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ user: { role: 'citizen' } }) }))
+vi.mock('../auth/AuthContext', async importOriginal => ({
+  ...(await importOriginal<typeof import('../auth/AuthContext')>()), useAuth: () => ({ user: { role: 'citizen' } }) }))
 
 describe('KbRagPanel', () => {
   afterEach(cleanup)

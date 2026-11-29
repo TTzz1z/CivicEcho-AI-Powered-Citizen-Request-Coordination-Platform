@@ -47,6 +47,18 @@ describe('PolicyCitations helpers', () => {
 })
 
 describe('PolicyCitations UI', () => {
+  it('groups excerpts from one document while keeping both source markers and pages', async () => {
+    renderApp(<PolicyCitations citations={[
+      { ...complete, page_start: 1 },
+      { ...complete, index: 2, page_start: 3, excerpt: '第二段政策原文' },
+    ]} />)
+    expect(screen.getAllByText('路灯维修办法')).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: /路灯维修办法/ }))
+    expect(screen.getByText('第二段政策原文')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '查看详情：路灯维修办法 来源2' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '查看详情：路灯维修办法 来源2' }))
+    expect(within(screen.getByRole('dialog', { name: '路灯维修办法' })).getByText('第二段政策原文')).toBeInTheDocument()
+  })
   it('renders nothing for no_evidence even with fake citations', () => {
     const { container } = render(
       <MemoryRouter>

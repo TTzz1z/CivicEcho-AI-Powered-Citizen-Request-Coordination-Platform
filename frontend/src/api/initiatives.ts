@@ -21,6 +21,9 @@ export interface Initiative {
   id: string
   title: string
   category_id: number
+  category_name?: string | null
+  department_name?: string | null
+  owner_name?: string | null
   place_key: string
   department_id: number
   owner_user_id: number
@@ -100,4 +103,13 @@ export async function initiativeAction(
   },
 ) {
   return (await api.post<ApiSuccess<Initiative>>(`/initiatives/${id}/${action}`, data)).data.data
+}
+
+export async function getGovernanceShowcase() {
+  return (await api.get<ApiSuccess<{ id: string; title: string } | null>>('/initiatives/showcase')).data.data
+}
+export async function getPostClosureCheck(id: string, page = 1) {
+  return (await api.get<ApiSuccess<Page<InitiativeIncident> & { stats: InitiativeStats; checked_at: string }>>(
+    `/initiatives/${id}/post-closure-check`, { params: { page, page_size: 10 } },
+  )).data.data
 }

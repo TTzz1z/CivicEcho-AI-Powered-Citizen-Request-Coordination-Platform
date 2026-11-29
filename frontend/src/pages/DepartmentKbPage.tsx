@@ -15,7 +15,7 @@ import { ApiError } from '../api/client'
 import {
   createKbDocument, directPublishKbDocument, downloadKbDocument, expireKbDocument, flagKbOcrPages, getKbDocument,
   listKbChunks, listKbDocumentVersions, listKbDocuments, listKbFeedback,
-  reindexKbDocument, reviewKbOcrPage, submitKbForReview, updateKbDocument, uploadKbDocument,
+  reindexKbDocument, restoreKbDocument, reviewKbOcrPage, submitKbForReview, updateKbDocument, uploadKbDocument,
   withdrawKbDocument,
 } from '../api/kb'
 import { listDepartments } from '../api/admin'
@@ -62,6 +62,17 @@ const STATUS_LABELS: Record<KbDocStatus, { label: string; color: string }> = {
   PARSE_FAILED: { label: '解析失败', color: 'error' },
 }
 
+const PUBLICATION_LABELS: Record<NonNullable<KbDocument['publication_state']>, string> = {
+  scheduled: '已发布，待生效', current: '当前生效', superseded: '已被后续版本替代', expired: '已到期',
+}
+
+function DocumentStatus({ doc }: { doc: KbDocument }) {
+  const meta = STATUS_LABELS[doc.status]
+  return <Space size={4} wrap><Tag color={meta.color}>{meta.label}</Tag>
+    {doc.publication_state && <Typography.Text type="secondary">{PUBLICATION_LABELS[doc.publication_state]}</Typography.Text>}
+  </Space>
+}
+
 export function DepartmentKbPage() {
   const { user } = useAuth()
   const isAdmin = user?.role === 'admin'
@@ -93,6 +104,8 @@ function DocumentsTab() {
   const { message, modal } = App.useApp()
   const [filters, setFilters] = useState<KbDocFilters>({ page: 1, page_size: 20 })
   const [selectedDocId, setSelectedDocId] = useState<number | null>(null)
+  const [restoreDoc, setRestoreDoc] = useState<KbDocument | null>(null)
+  const [restoreReason, setRestoreReason] = useState('')
   const qc = useQueryClient()
 
   const list = useQuery({
@@ -130,6 +143,12 @@ function DocumentsTab() {
     onError: e => message.error(e instanceof ApiError ? e.message : '重建失败'),
   })
 
+  const restore = useMutation({
+    mutationFn: ({ id, reason }: { id: number; reason: string }) => restoreKbDocument(id, reason),
+    onSuccess: () => { message.success('已恢复发布，请核对当前生效版本'); setRestoreDoc(null); setRestoreReason(''); void qc.invalidateQueries({ queryKey: ['kb', 'documents'] }); void qc.invalidateQueries({ queryKey: ['kb', 'document'] }) },
+    onError: e => message.error(e instanceof ApiError ? e.message : '恢复失败'),
+  })
+
   const directPublish = useMutation({
     mutationFn: (docId: number) => directPublishKbDocument(docId, '管理员直发'),
     onSuccess: () => { message.success('已直接发布'); void qc.invalidateQueries({ queryKey: ['kb', 'documents'] }) },
@@ -161,7 +180,7 @@ function DocumentsTab() {
           onClick: () => {
             modal.confirm({
               title: '直接发布此文档？',
-              content: `文档《${r.title}》将跳过审核直接对外生效。`,
+              content: `文档《${r.title}》将跳过审核发布，并按设定时间生效。`,
               okText: '确认发布',
               cancelText: '取消',
               onOk: () => directPublish.mutateAsync(r.id),
@@ -169,6 +188,9 @@ function DocumentsTab() {
           },
         })
       }
+    }
+    if (r.status === 'WITHDRAWN' && user?.role === 'admin') {
+      menuItems.push({ key: 'restore', label: '恢复发布', onClick: () => { setRestoreReason(''); setRestoreDoc(r) } })
     }
     if (r.status === 'PUBLISHED') {
       menuItems.push(
@@ -271,11 +293,8 @@ function DocumentsTab() {
     {
       title: '状态',
       dataIndex: 'status',
-      width: compact ? 80 : 90,
-      render: (s: KbDocStatus) => {
-        const meta = STATUS_LABELS[s]
-        return <Tag color={meta.color} style={{ marginInlineEnd: 0 }}>{meta.label}</Tag>
-      },
+      width: compact ? 130 : 180,
+      render: (_: KbDocStatus, doc: KbDocument) => <DocumentStatus doc={doc} />,
     },
     {
       title: '部门',
@@ -349,6 +368,14 @@ function DocumentsTab() {
       {selectedDocId && (
         <DocumentDetailDrawer docId={selectedDocId} onClose={() => setSelectedDocId(null)} />
       )}
+      <Modal open={Boolean(restoreDoc)} title="确认恢复发布？" okText="确认恢复" cancelText="取消"
+        confirmLoading={restore.isPending} okButtonProps={{ disabled: !restoreReason.trim() }}
+        onCancel={() => { setRestoreDoc(null); setRestoreReason('') }}
+        onOk={() => { if (restoreDoc && restoreReason.trim()) restore.mutate({ id: restoreDoc.id, reason: restoreReason.trim() }) }}>
+        <Typography.Paragraph>请先核实《{restoreDoc?.title}》仍适用。已生效的后续版本仍会优先展示；恢复操作和理由将记录审计。</Typography.Paragraph>
+        <label htmlFor="kb-restore-reason">核实依据及恢复理由</label>
+        <TextArea id="kb-restore-reason" autoFocus value={restoreReason} onChange={event => setRestoreReason(event.target.value)} maxLength={2000} rows={3} />
+      </Modal>
     </>
   )
 }
@@ -406,7 +433,7 @@ function DocumentDetailDrawer({ docId, onClose }: { docId: number; onClose: () =
             </Tag>
           </Descriptions.Item>
           <Descriptions.Item label="状态">
-            <Tag color={STATUS_LABELS[detail.data.status].color}>{STATUS_LABELS[detail.data.status].label}</Tag>
+            <DocumentStatus doc={detail.data} />
           </Descriptions.Item>
           <Descriptions.Item label="版本">v{detail.data.version}</Descriptions.Item>
           <Descriptions.Item label="切片数">{detail.data.chunk_count}</Descriptions.Item>
@@ -582,7 +609,7 @@ function VersionsModal({ docId, onClose }: { docId: number; onClose: () => void 
           columns={[
             { title: '版本', dataIndex: 'version', width: 60, render: (v: number) => `v${v}` },
             { title: '标题', dataIndex: 'title', ellipsis: true },
-            { title: '状态', dataIndex: 'status', width: 100, render: (s: KbDocStatus) => <Tag>{STATUS_LABELS[s].label}</Tag> },
+            { title: '状态', dataIndex: 'status', width: 180, render: (_: KbDocStatus, doc: KbDocument) => <DocumentStatus doc={doc} /> },
             { title: '切片', dataIndex: 'chunk_count', width: 60 },
             { title: '创建时间', dataIndex: 'created_at', width: 110, render: (v: string) => v.slice(0, 10) },
           ]}

@@ -3,7 +3,7 @@ import { DownloadOutlined, FilterOutlined, ReloadOutlined, SearchOutlined, SendO
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { listCategories, listDepartmentStaff, listDepartments } from '../api/admin'
 import { formatApiErrorMessage } from '../api/client'
 import { batchAssignTickets, exportTicketsCsv, listTickets, ticketKeys } from '../api/tickets'
@@ -29,9 +29,10 @@ export function TicketsPage(){
   const [batchForm]=Form.useForm<{department_id:number;assigned_user_id?:number;note?:string}>()
   const selectedDepartmentId=Form.useWatch('department_id',batchForm)
   const canBatchAssign=user?.role==='agent'||user?.role==='admin'
-  const filters=useMemo<TicketFilters>(()=>({page:Number(params.get('page')||1),page_size:Number(params.get('page_size')||20),status:(params.get('status')||undefined) as TicketStatus|undefined,request_type:params.get('request_type')||undefined,category_id:params.get('category_id')?Number(params.get('category_id')):undefined,priority:(params.get('priority')||undefined) as Priority|undefined,sla_state:(params.get('sla_state')||undefined) as TicketFilters['sla_state'],work_queue:(params.get('work_queue')||undefined) as TicketFilters['work_queue'],keyword:params.get('keyword')||undefined,created_from:params.get('created_from')||undefined,created_to:params.get('created_to')||undefined,mine:params.get('mine')==='true'||user?.role==='citizen',my_department:params.get('my_department')==='true',sort:(params.get('sort')||'created_at') as TicketFilters['sort'],order:(params.get('order')||'desc') as TicketFilters['order']}),[params,user])
+  const filters=useMemo<TicketFilters>(()=>({page:Number(params.get('page')||1),page_size:Number(params.get('page_size')||20),status:(params.get('status')||undefined) as TicketStatus|undefined,request_type:params.get('request_type')||undefined,department_id:params.get('department_id')?Number(params.get('department_id')):undefined,sla_population:params.get('sla_population')==='true',category_id:params.get('category_id')?Number(params.get('category_id')):undefined,priority:(params.get('priority')||undefined) as Priority|undefined,sla_state:(params.get('sla_state')||undefined) as TicketFilters['sla_state'],work_queue:(params.get('work_queue')||undefined) as TicketFilters['work_queue'],keyword:params.get('keyword')||undefined,created_from:params.get('created_from')||undefined,created_to:params.get('created_to')||undefined,mine:params.get('mine')==='true'||user?.role==='citizen',my_department:params.get('my_department')==='true',sort:(params.get('sort')||'created_at') as TicketFilters['sort'],order:(params.get('order')||'desc') as TicketFilters['order']}),[params,user])
   const query=useQuery({queryKey:ticketKeys.list(filters),queryFn:()=>listTickets(filters)})
-  const departments=useQuery({queryKey:['departments'],queryFn:listDepartments,enabled:canBatchAssign&&batchModalOpen})
+  const fromDepartmentStats = user?.role === 'admin' && filters.sla_population && Boolean(filters.department_id)
+  const departments=useQuery({queryKey:['departments'],queryFn:listDepartments,enabled:(canBatchAssign&&batchModalOpen)||Boolean(fromDepartmentStats)})
   const departmentStaff=useQuery({queryKey:['department-staff',selectedDepartmentId],queryFn:()=>listDepartmentStaff(selectedDepartmentId!),enabled:canBatchAssign&&batchModalOpen&&typeof selectedDepartmentId==='number'&&selectedDepartmentId>0})
   const batchMutation=useMutation({
     mutationFn:(values:{department_id:number;assigned_user_id?:number;note?:string})=>batchAssignTickets({
@@ -66,11 +67,17 @@ export function TicketsPage(){
   const base=user?.role==='admin'?'/admin/tickets':user?.role==='agent'?'/agent/tickets':user?.role==='department_staff'?'/department/tickets':'/citizen/tickets';const title=user?.role==='citizen'?'我的工单':user?.role==='department_staff'?'部门工单':user?.role==='agent'?'坐席工单台':'全部工单'
   const categoryOptions=categories.data?.filter(c=>c.is_active).map(c=>({value:c.id,label:`${'　'.repeat(c.level-1)}${c.name} · ${c.code}`}))
   const isDepartment = user?.role === 'department_staff'
-  const activeFilterCount=[filters.request_type,filters.category_id,filters.priority,filters.sla_state,filters.created_from,filters.my_department, isDepartment && filters.mine].filter(v=>v!==undefined&&v!==''&&v!==false).length
-  const description = isDepartment ? '查看部门可见工单，按办理状态与 SLA 安排任务。'
+  const activeFilterCount=[filters.request_type,filters.department_id,filters.sla_population,filters.category_id,filters.priority,filters.sla_state,filters.created_from,filters.my_department, isDepartment && filters.mine].filter(v=>v!==undefined&&v!==''&&v!==false).length
+  const statisticsDepartment = departments.data?.find(dept => dept.id === filters.department_id)?.name
+  const description = fromDepartmentStats
+    ? `${statisticsDepartment || '所选部门'}的时限统计明细。纳入当前受理或办理阶段有截止时间的工单，含暂停计时的工单。`
+    : isDepartment ? '查看部门可见工单，按办理状态与 SLA 安排任务。'
     : user?.role === 'citizen' ? '查看已提交的诉求、办理进度和公开答复。' : '按编号、状态或高级条件查询工单。'
   const selectedRowKeys=useMemo(()=>selectedRows.map(row=>row.ticket_id),[selectedRows])
-  return <><PageHeader title={title} description={description} extra={query.isFetching&&<TicketStatusTag status="processing" label="正在同步"/>}/>
+  return <><PageHeader title={title} description={description} extra={<Space>
+    {fromDepartmentStats && <Link to="/admin/dashboard">返回运营总览</Link>}
+    {query.isFetching && <TicketStatusTag status="processing" label="正在同步"/>}
+  </Space>}/>
   <Card className="surface ticket-filters" styles={{body:{padding:'12px 16px'}}}>
     {isDepartment && <DepartmentQueueTabs filters={filters} onChange={update} />}
     {(user?.role === 'agent' || user?.role === 'admin') && <Space wrap className="ticket-quick-views" align="center">
@@ -119,7 +126,7 @@ export function TicketsPage(){
     )}
   </Card>
   <Drawer title="高级筛选" placement="right" size="min(380px, 100vw)" destroyOnHidden open={advancedOpen} onClose={()=>setAdvancedOpen(false)}>
-    <Form layout="vertical" initialValues={{request_type:filters.request_type,category_id:filters.category_id,priority:filters.priority,sla_state:filters.sla_state,date:filters.created_from?[dayjs(filters.created_from),dayjs(filters.created_to)]:undefined,scope:filters.mine?'mine':filters.my_department?'primary':'all'}} onFinish={v=>{update({...filters,page:1,request_type:v.request_type,category_id:v.category_id,priority:v.priority,sla_state:v.sla_state,mine:user?.role==='citizen'||(isDepartment&&v.scope==='mine'),my_department:isDepartment&&v.scope==='primary',created_from:v.date?.[0]?.startOf('day').toISOString(),created_to:v.date?.[1]?.add(1,'day').startOf('day').toISOString()});setAdvancedOpen(false)}}>
+    <Form layout="vertical" initialValues={{request_type:filters.request_type,category_id:filters.category_id,priority:filters.priority,sla_state:filters.sla_state,date:filters.created_from?[dayjs(filters.created_from),dayjs(filters.created_to).subtract(1,'day')]:undefined,scope:filters.mine?'mine':filters.my_department?'primary':'all'}} onFinish={v=>{update({...filters,page:1,request_type:v.request_type,category_id:v.category_id,priority:v.priority,sla_state:v.sla_state,mine:user?.role==='citizen'||(isDepartment&&v.scope==='mine'),my_department:isDepartment&&v.scope==='primary',created_from:v.date?.[0]?.startOf('day').toISOString(),created_to:v.date?.[1]?.add(1,'day').startOf('day').toISOString()});setAdvancedOpen(false)}}>
       <Form.Item name="category_id" label="诉求分类"><Select showSearch optionFilterProp="label" allowClear placeholder="全部分类" options={categoryOptions}/></Form.Item>
       <Form.Item name="priority" label="优先级"><Select allowClear placeholder="全部优先级" options={priorityOptions}/></Form.Item>
       <Form.Item name="sla_state" label="SLA 状态"><Select allowClear placeholder="全部 SLA 状态" options={slaOptions}/></Form.Item>

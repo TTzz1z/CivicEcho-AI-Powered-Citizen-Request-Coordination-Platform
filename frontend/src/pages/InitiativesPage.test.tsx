@@ -1,4 +1,5 @@
 import { screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp } from '../test/render'
@@ -45,6 +46,8 @@ vi.mock('../api/initiatives', () => ({
   getInitiativeIncidents: vi.fn(async () => ({ items: [], page: 1, page_size: 10, total: 0 })),
   createInitiative: vi.fn(),
   initiativeAction: vi.fn(),
+  getGovernanceShowcase: vi.fn(async () => ({ id: 'i1', title: '积水治理' })),
+  getPostClosureCheck: vi.fn(async () => ({ stats, items: [], page: 1, page_size: 10, total: 0, checked_at: stats.end })),
 }))
 describe('InitiativesPage', () => {
   beforeEach(() => {
@@ -54,7 +57,7 @@ describe('InitiativesPage', () => {
     vi.mocked(getInitiativeIncidents).mockReset().mockResolvedValue({ items: [], page: 1, page_size: 10, total: 0 })
   })
   it('shows administrator actions and observation figures', async () => {
-    renderApp(<InitiativesPage />)
+    renderApp(<MemoryRouter><InitiativesPage /></MemoryRouter>)
     await userEvent.click(await screen.findByRole('button', { name: '积水治理' }))
     expect(await screen.findByText('独立事件')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '纳入事件' })).toBeInTheDocument()
@@ -62,7 +65,7 @@ describe('InitiativesPage', () => {
   })
   it('does not request unavailable legacy snapshots and labels current manual links', async () => {
     vi.mocked(getInitiative).mockResolvedValue({ ...row, status: 'closed', legacy_history: true, rounds: [] } as never)
-    renderApp(<InitiativesPage />)
+    renderApp(<MemoryRouter><InitiativesPage /></MemoryRouter>)
     await userEvent.click(await screen.findByRole('button', { name: '积水治理' }))
     expect(await screen.findByText('历史明细不可还原')).toBeInTheDocument()
     expect(getInitiativeIncidents).not.toHaveBeenCalled()
@@ -75,7 +78,7 @@ describe('InitiativesPage', () => {
     const first = { ...row, rounds: [{ number: 1, implemented_at: stats.start, measures: '措施', conclusion: '结论', reviewed_at: stats.end, snapshot_available: true }] }
     vi.mocked(listInitiatives).mockResolvedValue({ items: [first, second] as never, page: 1, page_size: 20, total: 2 })
     vi.mocked(getInitiative).mockImplementation(async (id) => (id === 'i1' ? first : second) as never)
-    renderApp(<InitiativesPage />)
+    renderApp(<MemoryRouter><InitiativesPage /></MemoryRouter>)
     await userEvent.click(await screen.findByRole('button', { name: '积水治理' }))
     await userEvent.click(await screen.findByLabelText('选择治理轮次'))
     await userEvent.click(await screen.findByText(/第 1 轮/))
@@ -84,9 +87,23 @@ describe('InitiativesPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: '另一专项' }))
     await vi.waitFor(() => expect(getInitiativeIncidents).toHaveBeenCalledWith('i2', 'baseline', 1, undefined))
   })
+  it('compares frozen rounds and runs an explicit read-only check', async () => {
+    const rounds = [1, 2].map(number => ({ number, implemented_at: stats.start, measures: `措施 ${number}`, conclusion: `结论 ${number}`, reviewed_at: stats.end, snapshot_available: true, baseline: stats, follow_up: { ...stats, recurrences: 2 - number } }))
+    vi.mocked(getInitiative).mockResolvedValue({ ...row, status: 'closed', rounds } as never)
+    renderApp(<MemoryRouter><InitiativesPage /></MemoryRouter>)
+    await userEvent.click(await screen.findByRole('button', { name: '查看积水治理' }))
+    expect(await screen.findByText('历轮复查对照')).toBeInTheDocument()
+    expect(screen.getByText('人工复查结论：结论 1')).toBeInTheDocument()
+    expect(screen.getByText('人工复查结论：结论 2')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '查看第 1 轮观察事件' }))
+    await vi.waitFor(() => expect(getInitiativeIncidents).toHaveBeenCalledWith('i1', 'follow_up', 1, 1))
+    await userEvent.click(screen.getByRole('button', { name: '核查结项后事件' }))
+    expect(await screen.findByText('结项后查询窗口')).toBeInTheDocument()
+    expect(screen.getByText(/不会自动重启专项/)).toBeInTheDocument()
+  })
   it('does not offer implementation to another department member', async () => {
     auth.user = { id: 8, role: 'department_staff', display_name: '部门人员' }
-    renderApp(<InitiativesPage />)
+    renderApp(<MemoryRouter><InitiativesPage /></MemoryRouter>)
     await userEvent.click(await screen.findByRole('button', { name: '积水治理' }))
     expect(await screen.findByText('独立事件')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '登记措施' })).not.toBeInTheDocument()

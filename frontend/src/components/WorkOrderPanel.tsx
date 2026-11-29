@@ -49,7 +49,13 @@ export function WorkOrderPanel({ticket,user,onChanged,collapseCompleted=false}:{
   const [staffDepartment,setStaffDepartment]=useState<number|undefined>()
   const [form]=Form.useForm<Values>()
   const departments=useQuery({queryKey:['departments'],queryFn:listDepartments,enabled:user.role!=='citizen'})
-  const staff=useQuery({queryKey:['department-staff',staffDepartment],queryFn:()=>listDepartmentStaff(staffDepartment!),enabled:!!staffDepartment&&user.role!=='citizen'})
+  const canListStaff = user.role === 'admin' || user.role === 'agent' ||
+    (user.role === 'department_staff' && user.department_id === staffDepartment)
+  const staff = useQuery({
+    queryKey: ['department-staff', staffDepartment],
+    queryFn: () => listDepartmentStaff(staffDepartment!),
+    enabled: Boolean(staffDepartment) && canListStaff,
+  })
   const primary=ticket.work_orders.find(x=>x.task_type==='primary'&&['pending','processing','submitted'].includes(x.status))
   const editable = !['resolved', 'closed', 'rejected'].includes(ticket.status)
   const sharedIncident = Boolean(ticket.incident)
@@ -62,8 +68,7 @@ export function WorkOrderPanel({ticket,user,onChanged,collapseCompleted=false}:{
 
   const open=(next:Mode,order?:WorkOrder)=>{
     form.resetFields();setSelected(order||null);setMode(next)
-    const departmentId=order?.department_id
-    setStaffDepartment(departmentId)
+    setStaffDepartment(next === 'assign' ? order?.department_id : undefined)
     if(next==='create')form.setFieldsValue({task_type:primary?'support':'primary'})
     if(next==='submit'||next==='summarize'||next==='review_resolve')form.setFieldsValue({result_outcome:'resolved',resolution_outcome:'resolved'})
     if (next === 'review_resolve' && ticket.review_draft) {
@@ -97,7 +102,16 @@ export function WorkOrderPanel({ticket,user,onChanged,collapseCompleted=false}:{
     },
   })
   const options=departments.data?.filter(x=>x.is_active).map(x=>({value:x.id,label:x.name}))
-  const staffOptions=staff.data?.map(x=>({value:x.id,label:x.display_name}))
+  const staffSelectProps = {
+    showSearch: { optionFilterProp: 'label' },
+    placeholder: staffDepartment ? '按姓名或账号搜索' : '请先选择部门',
+    disabled: !staffDepartment || !canListStaff,
+    loading: staff.isLoading,
+    options: staff.data?.map(person => ({
+      value: person.id,
+      label: person.display_name === person.username ? person.username : `${person.display_name}（${person.username}）`,
+    })),
+  }
 
   return <Card className="surface detail-card collaboration-panel" style={{marginTop:20}} title={<Space><ApartmentOutlined/>部门协同任务<Tag color={ticket.collaboration_status==='disputed'?'red':ticket.collaboration_status==='completed'?'green':'cyan'}>{collaborationLabels[ticket.collaboration_status]}</Tag></Space>} extra={<Space wrap>
     {canCreate&&<Button type="primary" icon={<TeamOutlined/>} onClick={()=>open('create')}>新增任务</Button>}
@@ -155,9 +169,18 @@ export function WorkOrderPanel({ticket,user,onChanged,collapseCompleted=false}:{
     })()}
     <Modal title={mode?modeTitles[mode]:''} open={!!mode} onCancel={close} onOk={()=>form.submit()} confirmLoading={mutation.isPending} okText="确认提交" cancelText="取消" width={640} destroyOnHidden>
       <Form form={form} layout="vertical" onFinish={v=>mutation.mutate(v)}>
-        {mode==='create'&&<><Form.Item name="task_type" label="任务角色" rules={[{required:true}]}><Select options={[{value:'primary',label:'主办任务'},{value:'support',label:'协办任务'},{value:'review',label:'复核任务'}]}/></Form.Item><Form.Item name="department_id" label="处置部门" rules={[{required:true}]}><Select options={options} onChange={v=>{setStaffDepartment(v);form.setFieldValue('assignee_user_id',undefined)}}/></Form.Item><Form.Item name="assignee_user_id" label="责任人（可稍后指定）"><Select allowClear loading={staff.isLoading} options={staffOptions}/></Form.Item><Form.Item name="instructions" label="任务要求" rules={[{required:true},{min:2}]}><Input.TextArea rows={4} maxLength={5000} showCount/></Form.Item></>}
-        {mode==='assign'&&<Form.Item name="assignee_user_id" label="责任人" rules={[{required:true}]}><Select loading={staff.isLoading} options={staffOptions}/></Form.Item>}
-        {mode==='transfer'&&<><Form.Item name="target_department_id" label="目标部门" rules={[{required:true}]}><Select options={options?.filter(x=>x.value!==selected?.department_id)} onChange={v=>{setStaffDepartment(v);form.setFieldValue('assignee_user_id',undefined)}}/></Form.Item><Form.Item name="assignee_user_id" label="目标责任人（可选）"><Select allowClear loading={staff.isLoading} options={staffOptions}/></Form.Item></>}
+        {mode === 'create' && <>
+          <Form.Item name="task_type" label="任务角色" rules={[{ required: true }]}><Select options={[{value:'primary',label:'主办任务'},{value:'support',label:'协办任务'},{value:'review',label:'复核任务'}]} /></Form.Item>
+          <Form.Item name="department_id" label="处置部门" rules={[{ required: true }]}><Select options={options} onChange={v => { setStaffDepartment(v); form.setFieldValue('assignee_user_id', undefined) }} /></Form.Item>
+          <Form.Item name="assignee_user_id" label="责任人（可稍后指定）"><Select {...staffSelectProps} allowClear /></Form.Item>
+          <Form.Item name="instructions" label="任务要求" rules={[{ required: true }, { min: 2 }]}><Input.TextArea rows={4} maxLength={5000} showCount /></Form.Item>
+        </>}
+        {mode === 'assign' && <Form.Item name="assignee_user_id" label="责任人" rules={[{ required: true }]}><Select {...staffSelectProps} /></Form.Item>}
+        {mode === 'transfer' && <>
+          <Form.Item name="target_department_id" label="目标部门" rules={[{ required: true }]}><Select options={options?.filter(x => x.value !== selected?.department_id)} onChange={v => { setStaffDepartment(v); form.setFieldValue('assignee_user_id', undefined) }} /></Form.Item>
+          {user.role === 'department_staff' ? <Typography.Paragraph type="secondary">转派后由接收部门指定责任人。</Typography.Paragraph> :
+            <Form.Item name="assignee_user_id" label="目标责任人（可选）"><Select {...staffSelectProps} allowClear /></Form.Item>}
+        </>}
         {mode==='submit'&&<><Form.Item name="result_summary" label="结果摘要" rules={[{required:true},{min:2}]}><Input maxLength={500} showCount/></Form.Item><Form.Item name="result_measures" label="处理措施" rules={[{required:true},{min:2}]}><Input.TextArea rows={3}/></Form.Item><Form.Item name="result_outcome" label="处理结果" rules={[{required:true}]}><Select options={outcomes}/></Form.Item><Form.Item name="public_content" label="本部门公开答复" rules={[{required:true},{min:2}]}><Input.TextArea rows={4}/></Form.Item><Form.Item name="internal_note" label="内部备注"><Input.TextArea rows={2}/></Form.Item></>}
         {mode==='summarize'&&<><Alert type="info" showIcon message="请综合全部部门结果形成统一对外答复。" style={{marginBottom:16}}/><Form.Item name="resolution_summary" label="最终结果摘要" rules={[{required:true},{min:2}]}><Input/></Form.Item><Form.Item name="resolution_measures" label="综合处理措施" rules={[{required:true},{min:2}]}><Input.TextArea rows={3}/></Form.Item><Form.Item name="resolution_outcome" label="最终结果" rules={[{required:true}]}><Select options={outcomes}/></Form.Item><Form.Item name="public_reply" label="对市民最终答复" rules={[{required:true},{min:2}]}><Input.TextArea rows={5}/></Form.Item><Form.Item name="internal_note" label="内部备注"><Input.TextArea rows={2}/></Form.Item></>}
         {mode==='review_resolve'&&<><Alert type="info" showIcon message="审核通过后工单变为待市民确认，市民可评价或申诉。" style={{marginBottom:16}}/><Form.Item name="resolution_summary" label="最终结果摘要" rules={[{required:true},{min:2}]}><Input/></Form.Item><Form.Item name="resolution_measures" label="综合处理措施" rules={[{required:true},{min:2}]}><Input.TextArea rows={3}/></Form.Item><Form.Item name="resolution_outcome" label="最终结果" rules={[{required:true}]}><Select options={outcomes}/></Form.Item><Form.Item name="public_reply" label="对市民最终答复" rules={[{required:true},{min:2}]}><Input.TextArea rows={5}/></Form.Item><Form.Item name="internal_note" label="内部备注"><Input.TextArea rows={2}/></Form.Item></>}

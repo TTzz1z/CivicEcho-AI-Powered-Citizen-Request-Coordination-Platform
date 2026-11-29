@@ -74,7 +74,7 @@ export function TicketLifecycle({ ticket, showWorkOrders }: { ticket: TicketDeta
 
   return <div className="ticket-lifecycle">
     {[...groups].map(([round, entries]) => (
-      <details key={round} open={printing || round === events[0].round}>
+      <details key={round} open={printing || (showWorkOrders && round === events[0].round)}>
         <summary>第 {round} 轮办理 · {entries.length} 条</summary>
         <ol className="ticket-event-list">
           {entries.map(event => <li key={event.id}>

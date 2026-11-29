@@ -21,7 +21,7 @@ from ..sla import ticket_sla
 from ..time_normalization import normalize_chinese_time
 from .work_order_service import WorkOrderService
 from .incidents import active_link, ticket_incident_summary
-from .ticket_rounds import add_service_time, latest_calendar, resume_deadline, round_calendar, save_round
+from .ticket_rounds import active_round_calendar, add_service_time, latest_calendar, resume_deadline, round_calendar, save_round, service_seconds
 
 
 logger = logging.getLogger(__name__)
@@ -175,10 +175,15 @@ class TicketService:
                 current = current.parent
             updates.update(category_code=category.code, category_name=category.name,
                            category_path=" / ".join(reversed(names)))
+        calendar = active_round_calendar(self._db(), ticket)
         remaining, sla_state, completed_late = ticket_sla(
-            ticket, datetime.now(timezone.utc), get_settings().worker_due_soon_hours,
+            ticket, datetime.now(timezone.utc), get_settings().worker_due_soon_hours, calendar,
         )
-        updates.update(remaining_seconds=remaining, sla_state=sla_state,
+        start = ticket.created_at if ticket.status == "pending" else ticket.accepted_at
+        deadline = ticket.accept_due_at if ticket.status == "pending" else ticket.resolve_due_at
+        budget = (int(service_seconds(start, deadline, calendar))
+                  if start and deadline and ticket.handling_round <= 1 and not ticket.total_paused_seconds else None)
+        updates.update(remaining_seconds=remaining, sla_budget_seconds=budget, sla_state=sla_state,
                        is_overdue=sla_state == "overdue" or completed_late, completed_late=completed_late)
         if principal.kind == "service":
             updates["contact"] = None

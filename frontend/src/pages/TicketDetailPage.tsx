@@ -1,5 +1,5 @@
 import { aftercareKeys } from '../api/aftercare'
-import { Alert, App, Button, Card, Collapse, Descriptions, Divider, Form, Input, Modal, Select, Space, Switch, Typography } from 'antd'
+import { Alert, App, Button, Card, Collapse, Descriptions, Divider, Form, Input, Modal, Radio, Select, Space, Switch, Typography } from 'antd'
 import { BellOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, EditOutlined, PrinterOutlined, SendOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
@@ -129,22 +129,22 @@ export function TicketDetailPage(){
   if(isMultiDepartment&&['department_staff','admin'].includes(user?.role||''))actions=actions.filter(a=>!['process','note'].includes(a))
   if(['agent','admin'].includes(user?.role||'')&&['pending','accepted'].includes(t.status)&&t.collaboration_status!=='awaiting_citizen')actions.push('request_supplement')
   if(user?.role==='citizen'&&t.collaboration_status==='awaiting_citizen')actions=['submit_supplement',...actions.filter(a=>a!=='contact')]
-  const openAction=(action:Action)=>{form.resetFields();if(action==='feedback')form.setFieldsValue({rating:'satisfied'});if(action==='reject')form.setFieldsValue({needs_supplement:false});if(action==='accept')form.setFieldsValue({priority:'normal'});if(action==='assign'){const category=categories.data?.find(c=>c.id===t.category_id);form.setFieldsValue({department_id:category?.default_department_id||undefined})}setActive(action)}
+  const openAction=(action:Action)=>{form.resetFields();if(action==='reject')form.setFieldsValue({needs_supplement:false});if(action==='accept')form.setFieldsValue({priority:'normal'});if(action==='assign'){const category=categories.data?.find(c=>c.id===t.category_id);form.setFieldsValue({department_id:category?.default_department_id||undefined})}setActive(action)}
   const ticketListPath = user?.role === 'department_staff' ? '/department/tickets' : `/${user?.role ?? 'citizen'}/tickets`
   const listSearch = location.state?.ticketListSearch
   const returnPath = typeof listSearch === 'string' && listSearch.startsWith('?') ? ticketListPath + listSearch : ticketListPath
   const latestHistory=[...t.history].sort((a,b)=>dayjs(b.created_at).valueOf()-dayjs(a.created_at).valueOf())[0]
   const slaMessage=({overdue:'已超时',due_soon:'即将超时',paused:'计时已暂停',on_track:'时限正常',completed_late:'超时办结',not_applicable:'不适用'} as Record<string,string>)[t.sla_state]
   const slaDetail=t.sla_state==='not_applicable'?'不予受理的工单不纳入办理时限统计':t.sla_paused_at?`暂停原因：${t.sla_pause_reason}`:t.remaining_seconds!=null?`${t.remaining_seconds<0?'超出':'剩余'} ${Math.floor(Math.abs(t.remaining_seconds)/3600)} 小时 ${Math.floor(Math.abs(t.remaining_seconds)%3600/60)} 分钟`:'暂无截止时间'
-  const slaStarts = t.status === 'pending' ? t.created_at : t.accepted_at
-  const slaEnds = t.status === 'pending' ? t.accept_due_at : t.resolve_due_at
-  const slaBudget = slaStarts && slaEnds && t.handling_round <= 1 ? (Date.parse(slaEnds) - Date.parse(slaStarts)) / 1000 : 0
+  const slaBudget = t.sla_budget_seconds ?? 0
   const remaining = t.remaining_seconds
   const publicAttachments=(attachments.data?.items??[]).filter(item=>item.visibility==='public')
   const attachmentTypeNames:Record<string,string>={citizen_material:'市民补充材料',site_photo:'现场照片',official_document:'办理文书',processing_proof:'处理证明',other:'其他材料'}
   const scanStatusNames:Record<string,string>={clean:'安全扫描通过',skipped:'未扫描'}
   const isCitizen = user?.role === 'citizen'
-  const latestFocusSummary = t.resolution_summary || t.public_reply || latestHistory?.content || latestHistory?.remark || '工单已登记，正在按流程流转处理中'
+  const showReceipt = isCitizen && ['resolved', 'closed'].includes(t.status)
+  const latestFocusSummary = (showReceipt ? t.public_reply || t.resolution_summary : t.resolution_summary || t.public_reply)
+    || latestHistory?.content || latestHistory?.remark || '工单已登记，正在按流程流转处理中'
   return <>
     <header className="ticket-print-header">
       <div>
@@ -161,23 +161,25 @@ export function TicketDetailPage(){
       {user?.role === 'department_staff' && ['assigned', 'processing'].includes(t.status) && t.assigned_department_id === user.department_id && <Link className="print-hide" to={`/department/intelligence?ticket=${encodeURIComponent(t.ticket_id)}`}>打开 AI 办件辅助</Link>}
       <Button className="print-hide" icon={<PrinterOutlined />} onClick={() => window.print()}>打印工单</Button>
       <TicketStatusTag status={t.status} label={t.status_label}/></Space>}/>
-    {isCitizen && <div className="print-hide"><CitizenTicketJourney status={t.status} /></div>}
     {t.collaboration_status==='awaiting_citizen'&&<Alert showIcon type="warning" title="工单正在等待市民补充材料" description={t.supplement_reason} style={{marginBottom:20}}/>}
 
     <Card className="surface detail-card handling-focus-card ce-detail-focus" data-testid="ticket-focus-bar">
       <div className="ce-detail-focus-row">
         <div className="ce-detail-focus-summary">
           <div className="ce-detail-focus-head">
-            <span className="ce-detail-focus-kicker">{t.resolution_summary || t.public_reply ? '最新答复摘要' : '最新办理进展'}</span>
+            <span className="ce-detail-focus-kicker">{showReceipt ? '您的办理回执' : t.resolution_summary || t.public_reply ? '最新答复摘要' : '最新办理进展'}</span>
             {t.handling_round > 1 && <span className="ce-cobalt-tag">第 {t.handling_round} 轮重办</span>}
           </div>
+          {showReceipt && <h2 className="receipt-subject">{t.description}</h2>}
           <div className="ce-detail-focus-text">{latestFocusSummary}</div>
+          {showReceipt && <p className="receipt-signature">{[t.department_name, t.resolved_at && dayjs(t.resolved_at).format('YYYY-MM-DD HH:mm')].filter(Boolean).join(' · ')}</p>}
         </div>
         {actions.length>0&&<div className="ce-detail-focus-actions action-bar print-hide">
           {actions.map(a=><Button key={a} type={['accept','assign','process','close','feedback'].includes(a)?'primary':'default'} danger={a==='reject'} icon={a==='assign'?<SendOutlined/>:a==='contact'?<EditOutlined/>:a==='reject'?<CloseOutlined/>:a==='remind'?<BellOutlined/>:['pause_sla','resume_sla'].includes(a)?<ClockCircleOutlined/>:<CheckOutlined/>} onClick={()=>openAction(a)}>{labels[a]}</Button>)}
         </div>}
       </div>
     </Card>
+    {isCitizen && <div className="print-hide"><CitizenTicketJourney status={t.status} /></div>}
 
     <div className="detail-grid"><div>
       <Card title="诉求内容" className="surface detail-card"><div className="description-block">{t.description}</div><Divider/><Descriptions column={{xs:1,sm:2}} items={[
@@ -191,8 +193,8 @@ export function TicketDetailPage(){
         {key:'summary',label:'结果摘要',children:t.resolution_summary},
         {key:'measures',label:'处理措施',children:<Typography.Paragraph style={{whiteSpace:'pre-wrap',margin:0}}>{t.resolution_measures}</Typography.Paragraph>},
         {key:'outcome',label:'解决情况',children:outcomeLabels[t.resolution_outcome||'']||t.resolution_outcome},
-        {key:'reply',label:'对市民公开答复',children:<Typography.Paragraph style={{whiteSpace:'pre-wrap',margin:0}}>{t.public_reply}</Typography.Paragraph>},
-        ...(t.internal_note?[{key:'internal',label:'内部备注',children:<Alert type="warning" showIcon title={t.internal_note}/>}]:[]),
+        ...(!showReceipt ? [{key:'reply',label:'对市民公开答复',children:<Typography.Paragraph style={{whiteSpace:'pre-wrap',margin:0}}>{t.public_reply}</Typography.Paragraph>}] : []),
+        ...(!isCitizen && t.internal_note?[{key:'internal',label:'内部备注',children:<Alert type="warning" showIcon title={t.internal_note}/>}]:[]),
       ]}/></Card>}
       {t.rejection_reason_code&&<Card title="不予受理说明" className="surface detail-card" style={{marginTop:20}}><Descriptions column={1} items={[
         {key:'reason',label:'标准原因',children:reasonLabels[t.rejection_reason_code]||t.rejection_reason_code},
@@ -285,7 +287,7 @@ export function TicketDetailPage(){
         {active==='contact'&&<Form.Item name="contact" label="新联系方式"><Input placeholder="手机号或其他有效联系方式"/></Form.Item>}
         {active==='reject'&&<><Form.Item name="reason_code" label="不予受理标准原因" rules={[{required:true,message:'请选择标准原因'}]}><Select options={Object.entries(reasonLabels).map(([value,label])=>({value,label}))}/></Form.Item><Form.Item name="rejection_detail" label="对市民的详细说明" rules={[{required:true,message:'请填写详细说明'},{min:2}]}><Input.TextArea rows={4} maxLength={2000} showCount/></Form.Item><Form.Item name="suggested_channel" label="建议办理渠道（可选）"><Input maxLength={500} showCount/></Form.Item><Form.Item name="needs_supplement" label="需要市民补充材料" valuePropName="checked"><Switch/></Form.Item></>}
         {active==='close'&&<><Alert type="warning" showIcon message="市民尚未确认。管理员代办结必须说明依据，原因将对市民公开。" style={{marginBottom:16}}/><Form.Item name="override_reason" label="代办结原因" rules={[{required:true,message:'请填写管理员代办结原因'},{min:2}]}><Input.TextArea rows={4} maxLength={2000} showCount/></Form.Item></>}
-        {active==='feedback'&&<><Alert type="info" showIcon message="满意或基本满意将直接办结；不满意将记录意见，如需重新办理请提交申诉。" style={{marginBottom:16}}/><Form.Item name="rating" label="满意度" rules={[{required:true,message:'请选择满意度'}]}><Select options={Object.entries(ratingLabels).map(([value,label])=>({value,label}))}/></Form.Item><Form.Item noStyle dependencies={['rating']}>{({getFieldValue})=><Form.Item name="comment" label={getFieldValue('rating')==='dissatisfied'?'不满意原因':'评价内容（可选）'} rules={getFieldValue('rating')==='dissatisfied'?[{required:true,message:'请说明不满意的原因'},{min:2}]:[]}><Input.TextArea rows={4} maxLength={2000} showCount/></Form.Item>}</Form.Item></>}
+        {active==='feedback'&&<><Alert type="info" showIcon message="满意或基本满意将直接办结；不满意将记录意见，如需重新办理请提交申诉。" style={{marginBottom:16}}/><Form.Item name="rating" label="满意度" rules={[{required:true,message:'请选择满意度'}]}><Radio.Group options={Object.entries(ratingLabels).map(([value,label])=>({value,label}))}/></Form.Item><Form.Item noStyle dependencies={['rating']}>{({getFieldValue})=><Form.Item name="comment" label={getFieldValue('rating')==='dissatisfied'?'不满意原因':'评价内容（可选）'} rules={getFieldValue('rating')==='dissatisfied'?[{required:true,message:'请说明不满意的原因'},{min:2}]:[]}><Input.TextArea rows={4} maxLength={2000} showCount/></Form.Item>}</Form.Item></>}
         {active==='pause_sla'&&<><Alert type="warning" showIcon message="暂停期间截止时间会冻结；恢复时会按实际暂停时长顺延。" style={{marginBottom:16}}/><Form.Item name="reason" label="暂停原因" rules={[{required:true,message:'请填写暂停原因'},{min:2}]}><Input.TextArea rows={3} maxLength={500} showCount/></Form.Item></>}
         {active==='resume_sla'&&<Alert type="info" showIcon message="恢复后系统会自动顺延应受理/应办结时间。" style={{marginBottom:16}}/>}
         {active==='remind'&&<Alert type="info" showIcon message="本次催办将计入次数并写入公开办理记录和审计日志。" style={{marginBottom:16}}/>}

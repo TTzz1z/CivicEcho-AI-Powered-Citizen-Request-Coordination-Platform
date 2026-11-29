@@ -39,9 +39,9 @@ class AnalyticsService:
             request_type_distribution=[DashboardSlice(name=k, value=v) for k, v in request_types],
             department_distribution=[DashboardSlice(name=k, value=v) for k, v in self.analytics.department_counts()],
             department_sla=[DepartmentSlaStat(
-                department_name=name, total=department_total, overdue=department_overdue,
+                department_id=department_id, department_name=name, total=department_total, overdue=department_overdue,
                 overdue_rate=round(department_overdue * 100 / department_total, 1) if department_total else 0,
-            ) for name, department_total, department_overdue in department_sla],
+            ) for name, department_total, department_overdue, department_id in department_sla],
             recent_tickets=[self.tickets._present(item, principal) for item in self.analytics.recent()],
             intake_trend=[DashboardTrendPoint(day=day, count=intake.get(day, 0)) for day in days],
             trend_timezone=timezone_name,

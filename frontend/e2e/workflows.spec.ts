@@ -107,8 +107,8 @@ test('市民满意评价后直接办结',async({page,request})=>{
   expect((await request.post(`/api/v1/tickets/${ticket.ticket_id}/summary`,{headers:{Authorization:`Bearer ${staffToken}`},data:{version:ticketVersion,remark:'评价测试内部复核',resolution_summary:'诉求已经处理',resolution_measures:'完成现场协调处理',resolution_outcome:'resolved',public_reply:'您的诉求已经处理完成',internal_note:'仅内部可见'}})).ok()).toBeTruthy()
   expect((await request.post(`/api/v1/tickets/${ticket.ticket_id}/review-resolve`,{headers:{Authorization:`Bearer ${agentToken}`},data:{version:ticketVersion+1,remark:'坐席审核办结',resolution_summary:'诉求已经处理',resolution_measures:'完成现场协调处理',resolution_outcome:'resolved',public_reply:'您的诉求已经处理完成',internal_note:'仅内部可见'}})).ok()).toBeTruthy()
   await login(page,'citizen_local');await expect(page).toHaveURL(/citizen\/chat/);await page.goto(`/citizen/tickets/${ticket.ticket_id}`)
-  await page.getByRole('button',{name:'确认结果并评价'}).click();await page.getByLabel('评价内容（可选）').fill('处理结果满意');await page.getByRole('button',{name:'确认提交'}).click()
-  await expect(page.getByRole('cell',{name:/^当前状态.*已办结/}).first()).toBeVisible();await expect(page.getByText('市民评价 · 满意 · 确认办结')).toBeVisible()
+  await page.getByRole('button',{name:'确认结果并评价'}).click();await page.getByRole('radio',{name:'满意',exact:true}).check();await page.getByLabel('评价内容（可选）').fill('处理结果满意');await page.getByRole('button',{name:'确认提交'}).click()
+  await expect(page.getByRole('cell',{name:/^当前状态.*已办结/}).first()).toBeVisible();await page.locator('.ticket-lifecycle summary').first().click();await expect(page.getByText('市民评价 · 满意 · 确认办结')).toBeVisible()
 })
 
 test('阶段五通知、申诉重办和电话回访完整闭环',async({page,request})=>{
@@ -154,6 +154,14 @@ test('阶段五通知、申诉重办和电话回访完整闭环',async({page,req
   // Playwright has no toHaveCountGreaterThanOrEqual; assert first card then round-2 card.
   await expect(page.locator('.follow-up-card').first()).toBeVisible({timeout:15_000})
   const round2Card=page.locator('.follow-up-card',{hasText:ticket.ticket_id}).filter({hasText:'第 2 轮'})
+  const followPages = page.getByRole('list', { name: '回访任务分页' })
+  for (let count = 0; await round2Card.count() === 0 && count < 100; count++) {
+    const next = followPages.getByRole('listitem', { name: '下一页' }).getByRole('button')
+    if (await next.isDisabled()) break
+    const previous = await page.locator('.follow-up-card').first().innerText()
+    await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/follow-ups' && response.ok()), next.click()])
+    await expect.poll(() => page.locator('.follow-up-card').first().innerText()).not.toBe(previous)
+  }
   await expect(round2Card).toBeVisible({timeout:15_000})
   await round2Card.getByRole('button',{name:'记录电话回访'}).click()
   await page.getByLabel('回访记录').fill('市民确认重新办理结果满意，同意办结');await page.getByRole('button',{name:'保存记录'}).click()

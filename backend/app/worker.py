@@ -314,6 +314,8 @@ def process_outbox(db) -> int:
                 ).on_conflict_do_nothing(index_elements=["event_key"]))
                 item.status = "sent"
                 item.sent_at = now
+                item.next_retry_at = None
+                item.error_message = None
                 db.flush()
                 savepoint.commit()
                 delivered += 1
@@ -326,6 +328,7 @@ def process_outbox(db) -> int:
                 item.error_message = str(exc)[:500]
                 if item.retry_count >= item.max_retries:
                     item.status = "failed"
+                    item.next_retry_at = now
                     logger.error("outbox %s permanently failed: %s", item.id, exc)
                 else:
                     backoff = min(2 ** item.retry_count * 30, 3600)

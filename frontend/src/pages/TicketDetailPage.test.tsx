@@ -228,6 +228,17 @@ describe('TicketDetailPage print layout', () => {
     vi.restoreAllMocks()
   })
 
+  it('uses the service-time budget for the SLA progress bar', async () => {
+    mockedGetTicket.mockResolvedValue({ ...sampleTicket, status: 'processing', sla_state: 'due_soon',
+      remaining_seconds: 14400, sla_budget_seconds: 28800, handling_round: 1 })
+    renderApp(<MemoryRouter initialEntries={['/agent/tickets/T-2026-1125-001']}><Routes>
+      <Route path="/agent/tickets/:ticketId" element={<TicketDetailPage />} />
+    </Routes></MemoryRouter>)
+    const progress = await screen.findByLabelText('当前阶段已用时限')
+    expect(progress).toHaveAttribute('max', '28800')
+    expect(progress).toHaveAttribute('value', '14400')
+  })
+
   it('renders print header without aria-hidden, public attachment list, signature footer, and expands all rounds on beforeprint', async () => {
     const user = userEvent.setup()
     const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {})
@@ -308,7 +319,9 @@ describe('TicketDetailPage print layout', () => {
     )
 
     const focusBar = await screen.findByTestId('ticket-focus-bar')
-    expect(focusBar).toHaveTextContent('已完成路口主电缆接头检修并恢复照明')
+    expect(focusBar).toHaveTextContent(sampleTicket.public_reply!)
+    expect(focusBar).toHaveTextContent(sampleTicket.description)
+    expect(focusBar).not.toHaveTextContent(sampleTicket.resolution_summary!)
     expect(focusBar).toHaveTextContent('确认结果并评价')
     // Top focus bar does not duplicate sidebar metadata labels
     expect(focusBar).not.toHaveTextContent('承办坐席/人员')

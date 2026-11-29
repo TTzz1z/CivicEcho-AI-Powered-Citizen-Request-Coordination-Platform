@@ -20,9 +20,10 @@ cleanup() { compose down -v --remove-orphans; }
 trap cleanup EXIT INT TERM
 compose up -d --build --wait
 compose exec -T -e SEED_PASSWORD -e SEED_PROFILE backend python -m app.seed
+compose exec -T -e SEED_PASSWORD backend python -m app.seed --rain-only
 SUITE="${1:-full}"
 if [ "$SUITE" = "smoke" ]; then
-  (cd frontend && ./node_modules/.bin/playwright test e2e/smoke.spec.ts e2e/boundary-regression.spec.ts e2e/backend-workflows.spec.ts --project=chromium)
+  (cd frontend && ./node_modules/.bin/playwright test e2e/smoke.spec.ts e2e/boundary-regression.spec.ts e2e/backend-workflows.spec.ts e2e/routing-upgrade.spec.ts e2e/policy-handoff.spec.ts e2e/governance-showcase.spec.ts --project=chromium)
 else
   VITE_DEMO_MODE=false compose build frontend
   compose run -d --no-deps --name "$PROJECT-prod-entry" -p 127.0.0.1:18082:80 frontend

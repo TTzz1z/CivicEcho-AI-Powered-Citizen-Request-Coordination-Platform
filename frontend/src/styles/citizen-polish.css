@@ -258,6 +258,20 @@
   word-break: break-word;
 }
 
+.receipt-subject {
+  margin: 6px 0 10px;
+  color: var(--ce-ink);
+  font-size: 18px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.receipt-signature {
+  margin: 8px 0 0;
+  color: var(--ce-muted);
+  font-size: 13px;
+}
+
 .ce-detail-focus-actions {
   flex: 0 0 auto;
   display: flex;

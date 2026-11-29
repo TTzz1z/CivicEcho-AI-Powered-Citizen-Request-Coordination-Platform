@@ -10,15 +10,17 @@ import time
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
+from pydantic import AwareDatetime, BaseModel
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from ..authorization import Principal
+from ..authorization import AuthorizationPolicy, Principal
 from ..config import get_settings
 from ..database import SessionLocal, get_db
 from ..errors import AuthenticationError, BusinessError, PermissionDenied
-from ..models import UserModel
+from ..models import NotificationOutboxModel, UserModel
 from ..repositories.aftercare import (
     NOTIFICATION_PG_CHANNEL,
     AftercareRepository,
@@ -368,3 +370,74 @@ def channels(_: Principal = Depends(get_user_principal)):
         NotificationChannelRead(channel="email", label="邮件", enabled=False, phase="reserved"),
         NotificationChannelRead(channel="government_message", label="政务消息中心", enabled=False, phase="reserved"),
     ])
+
+
+class DeliveryStatus(BaseModel):
+    id: str
+    title: str
+    ticket_id: str | None
+    status: str
+    retry_count: int
+    created_at: datetime
+    next_retry_at: datetime | None
+    sent_at: datetime | None
+
+
+class FailedDeliveries(BaseModel):
+    items: list[DeliveryStatus]
+    total: int
+
+
+class ReplayDelivery(BaseModel):
+    # Older exhausted deliveries may have no retry timestamp.
+    observed_retry_at: AwareDatetime | None
+
+
+def delivery_for_admin(db: Session, delivery_id: str, *, lock: bool = False):
+    statement = select(NotificationOutboxModel).where(
+        NotificationOutboxModel.id == delivery_id, NotificationOutboxModel.channel == "in_app",
+    )
+    item = db.scalar(statement.with_for_update() if lock else statement)
+    if item is None:
+        raise BusinessError("DELIVERY_NOT_FOUND", "未找到该站内通知投递记录", 404)
+    return item
+
+
+@router.get("/delivery/failed", response_model=SuccessResponse[FailedDeliveries])
+def failed_deliveries(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100),
+                      principal: Principal = Depends(get_user_principal), db: Session = Depends(get_db)):
+    AuthorizationPolicy.require_roles(principal, "admin")
+    failed = select(NotificationOutboxModel).where(
+        NotificationOutboxModel.status == "failed", NotificationOutboxModel.channel == "in_app",
+    )
+    total = db.scalar(select(func.count()).select_from(failed.subquery()))
+    items = db.scalars(failed.order_by(NotificationOutboxModel.created_at.desc(), NotificationOutboxModel.id)
+                       .offset((page - 1) * page_size).limit(page_size))
+    return SuccessResponse(data=FailedDeliveries(
+        items=[DeliveryStatus.model_validate(item, from_attributes=True) for item in items], total=total,
+    ))
+
+
+@router.get("/delivery/items/{delivery_id}", response_model=SuccessResponse[DeliveryStatus])
+def delivery_status(delivery_id: str, principal: Principal = Depends(get_user_principal), db: Session = Depends(get_db)):
+    AuthorizationPolicy.require_roles(principal, "admin")
+    item = delivery_for_admin(db, delivery_id)
+    return SuccessResponse(data=DeliveryStatus.model_validate(item, from_attributes=True))
+
+
+@router.post("/delivery/items/{delivery_id}/replay", response_model=SuccessResponse[DeliveryStatus])
+def replay_delivery(delivery_id: str, body: ReplayDelivery, principal: Principal = Depends(get_user_principal),
+                    db: Session = Depends(get_db)):
+    AuthorizationPolicy.require_roles(principal, "admin")
+    item = delivery_for_admin(db, delivery_id, lock=True)
+    if item.status == "failed":
+        if item.next_retry_at != body.observed_retry_at:
+            raise BusinessError("DELIVERY_CHANGED", "投递结果已更新，请刷新后重试", 409)
+        AuditRepository(db).log(principal, "notification_replay", resource_type="notification_outbox",
+                                resource_id=item.id, details={"previous_attempts": item.retry_count}, commit=False)
+        item.status = "pending"
+        item.retry_count = 0
+        item.error_message = None
+        item.next_retry_at = datetime.now(timezone.utc)
+        db.commit()
+    return SuccessResponse(data=DeliveryStatus.model_validate(item, from_attributes=True))

@@ -1,12 +1,12 @@
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from ..config import get_settings
-from ..models import CategoryModel, DepartmentModel, TicketModel
-from ..sla import active_deadline_matches, historical_completed_late, sla_filter
+from ..models import CategoryModel, DepartmentModel, TicketModel, TicketRoundModel
+from ..sla import active_deadline_matches, calendar_thresholds, historical_completed_late, sla_filter
 
 
 class AnalyticsRepository:
@@ -46,15 +46,18 @@ class AnalyticsRepository:
                 joinedload(TicketModel.department),
                 joinedload(TicketModel.creator),
                 joinedload(TicketModel.assignee),
+                joinedload(TicketModel.current_round).joinedload(TicketRoundModel.calendar),
+                joinedload(TicketModel.current_round).joinedload(TicketRoundModel.accept_calendar),
                 joinedload(TicketModel.category).joinedload(CategoryModel.parent).joinedload(CategoryModel.parent),
             ).order_by(TicketModel.created_at.desc()).limit(limit)
         ).all())
 
     def sla_summary(self):
-        now = func.now()
+        now = datetime.now(timezone.utc)
         hours = get_settings().worker_due_soon_hours
+        thresholds = calendar_thresholds(self.db, now, hours)
         soon, overdue = self.db.execute(select(
-            func.count().filter(sla_filter("due_soon", now, hours)),
+            func.count().filter(sla_filter("due_soon", now, hours, thresholds)),
             func.count().filter(sla_filter("overdue", now, hours)),
         ).select_from(TicketModel)).one()
         avg_accept = self.db.scalar(select(func.avg(func.extract("epoch", TicketModel.accepted_at - TicketModel.created_at) / 60)).where(
@@ -81,10 +84,10 @@ class AnalyticsRepository:
     def department_sla(self):
         active_overdue = sla_filter("overdue", func.now(), get_settings().worker_due_soon_hours)
         rows = self.db.execute(
-            select(DepartmentModel.name, func.count(TicketModel.id), func.count().filter(active_overdue))
+            select(DepartmentModel.name, func.count(TicketModel.id), func.count().filter(active_overdue), DepartmentModel.id)
             .join(TicketModel, TicketModel.assigned_department_id == DepartmentModel.id)
             .where(active_deadline_matches(lambda deadline: deadline.is_not(None)))
             .group_by(DepartmentModel.id, DepartmentModel.name)
             .order_by(DepartmentModel.name)
         ).all()
-        return [(name, int(total), int(overdue)) for name, total, overdue in rows]
+        return [(name, int(total), int(overdue), department_id) for name, total, overdue, department_id in rows]

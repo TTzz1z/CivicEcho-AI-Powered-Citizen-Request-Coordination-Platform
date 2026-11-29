@@ -854,19 +854,21 @@ def validate_legacy_ai_payload(suggestion_type: str, payload: Any) -> SchemaVali
 def build_conservative_rag_answer(citations: list[dict[str, Any]], *, reason: str) -> str:
     """Build a conservative answer from real retrieval excerpts with valid [来源N] markers."""
     if not citations:
+        if reason in {"llm_unavailable", "llm_call_failed", "budget_exceeded", "rate_limited", "concurrent_exceeded"}:
+            return "当前无法生成模型解答，且无可用原始片段。请人工查阅知识库或联系管理员。"
         return (
             "检索结果引用校验未通过，且无可用原始片段。"
             f"（原因：{reason}）请人工查阅知识库或联系管理员。"
         )
-    parts: list[str] = [
-        "检索到相关资料，但模型回答的引用未通过校验；以下为基于原始检索片段的保守摘要，请人工核对：",
-        "",
-    ]
+    if reason in {"llm_unavailable", "llm_call_failed", "budget_exceeded", "rate_limited", "concurrent_exceeded"}:
+        intro = "检索到相关资料，当前无法生成模型解答。以下是原始检索片段，请结合政策原文核对："
+    else:
+        intro = "检索到相关资料，但模型回答的引用未通过校验。以下是原始检索片段，请结合政策原文核对："
+    parts: list[str] = [intro, ""]
     for item in citations[:5]:
         idx = item.get("index")
         title = item.get("title") or "未命名文档"
         excerpt = (item.get("excerpt") or "").strip() or "（无摘要）"
         parts.append(f"[来源{idx}] {title}\n{excerpt}")
         parts.append("")
-    parts.append(f"（注：已阻止不可信引用；降级原因：{reason}）")
     return "\n".join(parts).strip()

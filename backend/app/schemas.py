@@ -374,6 +374,7 @@ class TicketRead(BaseModel):
     accept_due_at: Optional[datetime] = None
     resolve_due_at: Optional[datetime] = None
     remaining_seconds: Optional[int] = None
+    sla_budget_seconds: Optional[int] = None
     is_overdue: bool = False
     sla_state: str = "on_track"
     sla_paused_at: Optional[datetime] = None
@@ -658,6 +659,7 @@ class TicketFilterQuery(BaseModel):
     priority: Optional[str] = None
     sla_state: Optional[Literal["on_track", "due_soon", "overdue", "paused", "completed_late", "not_applicable"]] = None
     work_queue: Optional[Literal["awaiting_review", "returned"]] = None
+    sla_population: bool = False
     created_from: Optional[datetime] = None
     created_to: Optional[datetime] = None
     keyword: Optional[str] = Field(default=None, max_length=100)
@@ -989,6 +991,7 @@ class DashboardSlice(BaseModel):
 
 
 class DepartmentSlaStat(BaseModel):
+    department_id: int
     department_name: str
     total: int
     overdue: int

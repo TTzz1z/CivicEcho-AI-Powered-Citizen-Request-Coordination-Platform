@@ -13,13 +13,15 @@ import asyncio
 import inspect
 import logging
 import uuid
+from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, object_session
 from starlette.concurrency import run_in_threadpool
 
 from ..authorization import Principal
@@ -27,7 +29,8 @@ from ..database import get_db
 from ..logging_config import request_id_context
 from ..model_governance import model_caller
 from ..schemas import SuccessResponse
-from ..services.kb_service import KnowledgeBaseService
+from ..models import KbDocumentModel
+from ..services.kb_service import KnowledgeBaseService, _as_utc, _current_publication
 from .dependencies import (
     get_user_principal, require_ai_rate_limit, require_kb_admin_rate_limit, require_upload_rate_limit,
 )
@@ -97,6 +100,10 @@ class WithdrawRequest(BaseModel):
     reason: str = Field(default="", max_length=2000)
 
 
+class RestoreRequest(BaseModel):
+    reason: str = Field(min_length=1, max_length=2000)
+
+
 class ExpireRequest(BaseModel):
     reason: str = Field(default="", max_length=2000)
 
@@ -150,8 +157,23 @@ class EvalRunRequest(BaseModel):
 # Helpers
 # ============================================================================
 
-def _doc_summary(doc) -> dict:
+def _doc_summary(doc, *, current_ids: Optional[set[int]] = None, now: Optional[datetime] = None) -> dict:
     """Serialize a KbDocumentModel to a summary dict for list responses."""
+    publication_state = None
+    if doc.status == "PUBLISHED":
+        now = now or datetime.now(timezone.utc)
+        if doc.effective_at and _as_utc(doc.effective_at) > now:
+            publication_state = "scheduled"
+        elif doc.expires_at and _as_utc(doc.expires_at) <= now:
+            publication_state = "expired"
+        else:
+            if current_ids is not None:
+                publication_state = "current" if doc.id in current_ids else "superseded"
+            elif (db := object_session(doc)) is not None:
+                current = db.scalar(select(KbDocumentModel.id).where(
+                    KbDocumentModel.id == doc.id, _current_publication(now),
+                ))
+                publication_state = "current" if current is not None else "superseded"
     return {
         "id": doc.id,
         "title": doc.title,
@@ -163,6 +185,7 @@ def _doc_summary(doc) -> dict:
         "audience": doc.audience,
         "visibility": doc.visibility,
         "status": doc.status,
+        "publication_state": publication_state,
         "version": doc.version,
         "parent_version_id": doc.parent_version_id,
         "replaces_doc_id": doc.replaces_doc_id,
@@ -188,6 +211,21 @@ def _doc_summary(doc) -> dict:
         "created_at": doc.created_at.isoformat(),
         "updated_at": doc.updated_at.isoformat() if doc.updated_at else None,
     }
+
+
+def _doc_summaries(docs, db: Session) -> list[dict]:
+    """Resolve publication eligibility once for the whole response."""
+    now = datetime.now(timezone.utc)
+    ids = [doc.id for doc in docs if doc.status == "PUBLISHED"]
+    if all(hasattr(doc, "_publication_current") for doc in docs):
+        current_ids = {doc.id for doc in docs if doc._publication_current}
+        if docs:
+            now = docs[0]._publication_checked_at
+    else:
+        current_ids = set(db.scalars(select(KbDocumentModel.id).where(
+            KbDocumentModel.id.in_(ids), _current_publication(now),
+        ))) if ids else set()
+    return [_doc_summary(doc, current_ids=current_ids, now=now) for doc in docs]
 
 
 def _doc_detail(doc) -> dict:
@@ -425,7 +463,7 @@ def list_documents(
         limit=page_size, offset=(page - 1) * page_size,
     )
     return SuccessResponse(data={
-        "items": [_doc_summary(d) for d in items],
+        "items": _doc_summaries(items, service.db),
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -520,6 +558,18 @@ def expire_document(
     return SuccessResponse(data={"id": doc_id, "status": "EXPIRED"})
 
 
+@router.post("/documents/{doc_id}/restore", response_model=SuccessResponse[dict])
+def restore_document(
+    doc_id: int,
+    payload: RestoreRequest,
+    principal: Principal = Depends(get_user_principal),
+    service: KnowledgeBaseService = Depends(get_service),
+):
+    """Restore a withdrawn version after administrator verification."""
+    service.restore_withdrawn_document(doc_id, principal, payload.reason)
+    return SuccessResponse(data={"id": doc_id, "status": "PUBLISHED"})
+
+
 # ============================================================================
 # Indexing & chunks preview
 # ============================================================================
@@ -551,7 +601,7 @@ def list_versions(
 ):
     """List all versions of a document along its version chain."""
     versions = service.list_versions(doc_id, principal)
-    return SuccessResponse(data=[_doc_summary(v) for v in versions])
+    return SuccessResponse(data=_doc_summaries(versions, service.db))
 
 
 @router.get("/documents/{doc_id}/chunks", response_model=SuccessResponse[dict])

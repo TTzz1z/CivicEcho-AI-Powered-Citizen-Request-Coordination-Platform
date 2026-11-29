@@ -7,7 +7,7 @@ from ..authorization import AuthorizationPolicy, Principal
 from ..models import TicketFeedbackModel, TicketModel, TicketStatusHistoryModel
 from ..schemas import TicketFilterQuery, TicketQuery
 from ..config import get_settings
-from ..sla import ticket_sla
+from ..sla import OPEN_STATUSES, active_deadline, ticket_sla
 from .base import CreateResult, PageResult, TicketRepository
 
 
@@ -96,6 +96,8 @@ class InMemoryTicketRepository(TicketRepository):
             items = [x for x in items if x.assigned_department_id == principal.department_id]
         reverse = query.order == "desc"
         items.sort(key=lambda x: getattr(x, query.sort), reverse=reverse)
+        if query.sla_population:
+            items = [item for item in items if item.status in OPEN_STATUSES and active_deadline(item) is not None]
         if query.sla_state:
             now = datetime.now(timezone.utc)
             hours = get_settings().worker_due_soon_hours

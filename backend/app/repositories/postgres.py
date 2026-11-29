@@ -8,9 +8,9 @@ from sqlalchemy.orm import Session, joinedload
 
 from ..authorization import AuthorizationPolicy, Principal
 from ..config import get_settings
-from ..models import CategoryModel, TicketFeedbackModel, TicketModel, TicketStatusHistoryModel, WorkOrderHistoryModel, WorkOrderModel
+from ..models import CategoryModel, TicketFeedbackModel, TicketModel, TicketStatusHistoryModel, TicketRoundModel, WorkOrderHistoryModel, WorkOrderModel
 from ..schemas import TicketFilterQuery, TicketQuery
-from ..sla import sla_filter
+from ..sla import active_deadline_matches, calendar_thresholds, sla_filter
 from .base import CreateResult, PageResult, TicketRepository
 
 
@@ -105,10 +105,13 @@ class PostgreSQLTicketRepository(TicketRepository):
                 and_(TicketModel.collaboration_status == "awaiting_dispatch", TicketModel.work_orders.any(returned)),
                 and_(TicketModel.collaboration_status == "in_progress", TicketModel.work_orders.any(reviewer_return)),
             ))
+        if query.sla_population:
+            statement = statement.where(active_deadline_matches(lambda deadline: deadline.is_not(None)))
         if query.sla_state:
-            statement = statement.where(sla_filter(
-                query.sla_state, func.now(), get_settings().worker_due_soon_hours,
-            ))
+            now = datetime.now(timezone.utc)
+            hours = get_settings().worker_due_soon_hours
+            thresholds = calendar_thresholds(self.db, now, hours) if query.sla_state in {"due_soon", "on_track"} else None
+            statement = statement.where(sla_filter(query.sla_state, now, hours, thresholds))
         return statement
 
     def list(self, query: TicketQuery, principal: Principal) -> PageResult:
@@ -124,6 +127,8 @@ class PostgreSQLTicketRepository(TicketRepository):
             filtered.options(
                 joinedload(TicketModel.creator), joinedload(TicketModel.assignee),
                 joinedload(TicketModel.department),
+                joinedload(TicketModel.current_round).joinedload(TicketRoundModel.calendar),
+                joinedload(TicketModel.current_round).joinedload(TicketRoundModel.accept_calendar),
                 joinedload(TicketModel.category).joinedload(CategoryModel.parent).joinedload(CategoryModel.parent),
             )
             .order_by(order, TicketModel.id.desc())
@@ -144,6 +149,8 @@ class PostgreSQLTicketRepository(TicketRepository):
             filtered.options(
                 joinedload(TicketModel.creator), joinedload(TicketModel.assignee),
                 joinedload(TicketModel.department),
+                joinedload(TicketModel.current_round).joinedload(TicketRoundModel.calendar),
+                joinedload(TicketModel.current_round).joinedload(TicketRoundModel.accept_calendar),
                 joinedload(TicketModel.category).joinedload(CategoryModel.parent).joinedload(CategoryModel.parent),
             )
             .order_by(order, TicketModel.id.desc())

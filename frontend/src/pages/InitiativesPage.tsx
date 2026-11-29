@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { demoMode } from '../demoMode'
 import {
   App,
   Alert,
@@ -28,6 +30,8 @@ import {
   createInitiative,
   getInitiative,
   getInitiativeIncidents,
+  getGovernanceShowcase,
+  getPostClosureCheck,
   initiativeAction,
   listInitiatives,
   type Initiative,
@@ -89,7 +93,9 @@ function Stats({ title, stats }: { title: string; stats?: InitiativeStats | null
   )
 }
 export function InitiativesPage() {
+  const evidenceRegion = useRef<HTMLDivElement>(null)
   const { user } = useAuth()
+  const [searchParams] = useSearchParams()
   const admin = user?.role === 'admin'
   const qc = useQueryClient()
   const { message } = App.useApp()
@@ -98,6 +104,8 @@ export function InitiativesPage() {
   const [window, setWindow] = useState<InitiativeWindow>('baseline')
   const [incidentPage, setIncidentPage] = useState(1)
   const [roundNumber, setRoundNumber] = useState<number>()
+  const [checkRequested, setCheckRequested] = useState(false)
+  const [checkPage, setCheckPage] = useState(1)
   const [now, setNow] = useState(() => Date.now())
   const [creating, setCreating] = useState(false)
   const [action, setAction] = useState<Action>()
@@ -110,6 +118,18 @@ export function InitiativesPage() {
     queryFn: () => listInitiatives(page),
     enabled: !!user && (admin || user.role === 'department_staff'),
   })
+  const showcase = useQuery({
+    queryKey: ['governance-showcase'], queryFn: getGovernanceShowcase,
+    enabled: demoMode && !!user && (admin || user.role === 'department_staff'), retry: false,
+  })
+  const check = useQuery({
+    queryKey: ['post-closure-check', selected, checkPage],
+    queryFn: () => getPostClosureCheck(selected!, checkPage),
+    enabled: !!selected && checkRequested, staleTime: 0,
+  })
+  useEffect(() => {
+    if (searchParams.get('showcase') === '1' && showcase.data) setSelected(showcase.data.id)
+  }, [searchParams, showcase.data])
   const detail = useQuery({
     queryKey: ['initiative', selected],
     queryFn: () => getInitiative(selected!),
@@ -204,6 +224,14 @@ export function InitiativesPage() {
           )
         }
       />
+      {showcase.data && <Card className="surface" title="治理案例" style={{ marginBottom: 16 }}>
+        <Space direction="vertical" align="start">
+          <Typography.Text>查看两轮措施与复查快照，并按当前授权核对结项后的事件。</Typography.Text>
+          <Button type="primary" onClick={() => { setSelected(showcase.data!.id); setRoundNumber(undefined); setWindow('baseline'); setIncidentPage(1); setCheckRequested(false); setCheckPage(1) }}>
+            查看{showcase.data.title}
+          </Button>
+        </Space>
+      </Card>}
       <Card className="surface" styles={{ body: { padding: 0 } }}>
         <WorkspaceTableRegion label="治理专项列表">
           <Table
@@ -227,6 +255,8 @@ export function InitiativesPage() {
                     type="link"
                     onClick={() => {
                       setSelected(r.id)
+                      setCheckRequested(false)
+                      setCheckPage(1)
                       setRoundNumber(undefined)
                       setWindow('baseline')
                       setIncidentPage(1)
@@ -252,6 +282,8 @@ export function InitiativesPage() {
                     type="link"
                     onClick={() => {
                       setSelected(r.id)
+                      setCheckRequested(false)
+                      setCheckPage(1)
                       setRoundNumber(undefined)
                       setWindow('baseline')
                       setIncidentPage(1)
@@ -268,7 +300,7 @@ export function InitiativesPage() {
       <Drawer
         title={row?.title || '治理专项详情'}
         open={!!selected}
-        onClose={() => { setSelected(undefined); setRoundNumber(undefined); setWindow('baseline'); setIncidentPage(1) }}
+        onClose={() => { setSelected(undefined); setCheckRequested(false); setCheckPage(1); setRoundNumber(undefined); setWindow('baseline'); setIncidentPage(1) }}
         size="large"
         loading={detail.isLoading}
         extra={
@@ -316,6 +348,30 @@ export function InitiativesPage() {
                 title={`完整观察窗口结束后可复查，当前复查时间：${date(row.review_due_at)}`}
               />
             )}
+            {(row.rounds?.length || 0) > 1 && <Card className="review-comparison" title="历轮复查对照">
+              <p className="review-scope">{row.title} · 各轮复查时保存的数据，按当前账号权限展示。</p>
+              <div className="review-round-grid">
+                {row.rounds?.map(item => <section key={item.number} className="review-round" aria-label={`第 ${item.number} 轮复查`}>
+                  <h3>第 {item.number} 轮</h3>
+                  <p className="review-measure">{item.measures}</p>
+                  {item.follow_up && <div className="review-outcome">
+                    <strong>{item.follow_up.recurrences}</strong><span>个复发事件</span>
+                  </div>}
+                  <p>人工复查结论：{item.conclusion || '尚未复查'}</p>
+                  {item.follow_up && <p className="review-range">观察期 {date(item.follow_up.start)} 至 {date(item.follow_up.end)}（结束时间不含）</p>}
+                  {item.baseline && item.follow_up && <details className="review-basis">
+                    <summary>查看基线与观察期统计</summary>
+                    <p>基线 {date(item.baseline.start)} 至 {date(item.baseline.end)}（结束时间不含）</p>
+                    <p>基线：{item.baseline.reports} 条申报，{item.baseline.incidents} 个独立事件，{item.baseline.recurrences} 个复发。</p>
+                    <p>观察期：{item.follow_up.reports} 条申报，{item.follow_up.incidents} 个独立事件，{item.follow_up.recurrences} 个复发。</p>
+                  </details>}
+                  {item.snapshot_available && <Button onClick={() => {
+                    setRoundNumber(item.number); setWindow('follow_up'); setIncidentPage(1)
+                    evidenceRegion.current?.focus()
+                  }}>查看第 {item.number} 轮观察事件</Button>}
+                </section>)}
+              </div>
+            </Card>}
             <Descriptions
               bordered
               size="small"
@@ -323,9 +379,9 @@ export function InitiativesPage() {
               items={[
                 { key: 'status', label: '状态', children: statusLabels[row.status] },
                 { key: 'place', label: '地点', children: row.place_key },
-                { key: 'category', label: '分类编号', children: row.category_id },
-                { key: 'department', label: '责任部门编号', children: row.department_id },
-                { key: 'owner', label: '责任人编号', children: row.owner_user_id },
+                { key: 'category', label: '分类', children: row.category_name || row.category_id },
+                { key: 'department', label: '责任部门', children: row.department_name || row.department_id },
+                { key: 'owner', label: '责任人', children: row.owner_name || row.owner_user_id },
                 { key: 'implemented', label: '措施实施时间', children: date(row.implemented_at) },
                 { key: 'measures', label: '治理措施', children: row.measures || '—', span: 2 },
                 { key: 'conclusion', label: '复查结论', children: row.conclusion || '—', span: 2 },
@@ -341,6 +397,24 @@ export function InitiativesPage() {
                 {row.legacy_review?.snapshot && <span>历史复查：{date(row.legacy_review.snapshot.observed_at)}，基线事件 {row.legacy_review.snapshot.baseline.incidents}，实施后事件 {row.legacy_review.snapshot.follow_up.incidents}</span>}
               </Space>
             } />}
+            {row.status === 'closed' && !!row.rounds?.some(item => item.reviewed_at) && <Card size="small" title="结项后实时核查">
+              <Space direction="vertical" style={{ width: '100%' }}>
+                <Typography.Text>查询结项复查后至本次查询的同地点同分类事件。结果需人工核实，不会自动重启专项或改变历史复查。</Typography.Text>
+                <Button loading={check.isFetching} onClick={() => { setCheckPage(1); if (checkRequested && checkPage === 1) void check.refetch(); else setCheckRequested(true) }}>核查结项后事件</Button>
+                {check.isError && <ErrorState error={check.error} retry={() => check.refetch()} />}
+                {checkRequested && check.data && <>
+                  <Typography.Text>查询时间：{date(check.data.checked_at)}；请逐项核实事件是否与本专项有关。</Typography.Text>
+                  <Stats title="结项后查询窗口" stats={check.data.stats} />
+                  <Table rowKey="id" size="small" scroll={{ x: 640 }} dataSource={check.data.items}
+                    pagination={{ current: checkPage, pageSize: 10, total: check.data.total, onChange: setCheckPage, showSizeChanger: false }}
+                    columns={[
+                      { title: '事件', dataIndex: 'title', render: (v: string, r: { id: string }) => <a href={`/${admin ? 'admin' : 'department'}/incidents/${encodeURIComponent(r.id)}`}>{v}</a> },
+                      { title: '发生时间', dataIndex: 'occurred_at', render: date },
+                      { title: '已登记为复发', dataIndex: 'is_recurrence', render: (v: boolean) => v ? '是' : '否' },
+                    ]} />
+                </>}
+              </Space>
+            </Card>}
             {!!row.rounds?.length && (
               <Card size="small" title="治理轮次">
                 <Space direction="vertical" style={{ width: '100%' }}>
@@ -366,7 +440,7 @@ export function InitiativesPage() {
             </div>}
             <Card
               size="small"
-              title="事件明细"
+              title={<div ref={evidenceRegion} tabIndex={-1}>事件明细</div>}
               extra={
                 <Select
                   aria-label="事件明细范围"
@@ -407,7 +481,7 @@ export function InitiativesPage() {
                       title: '事件',
                       dataIndex: 'title',
                       render: (v: string, r: { id: string }) =>
-                        admin ? <a href={'/admin/incidents/' + encodeURIComponent(r.id)}>{v}</a> : v,
+                        <a href={`/${admin ? 'admin' : 'department'}/incidents/${encodeURIComponent(r.id)}`}>{v}</a>,
                     },
                     {
                       title: '事件编号',

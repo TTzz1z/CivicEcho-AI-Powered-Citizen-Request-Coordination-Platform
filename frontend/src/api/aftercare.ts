@@ -9,6 +9,33 @@ export async function readNotification(id:string){return (await api.post<ApiSucc
 export async function readAllNotifications(){return (await api.post<ApiSuccess<{read_count:number}>>('/notifications/read-all')).data.data}
 export async function listNotificationChannels(){return (await api.get<ApiSuccess<NotificationChannel[]>>('/notifications/channels')).data.data}
 
+export interface DeliveryStatus {
+  id: string
+  title: string
+  ticket_id: string | null
+  status: 'pending' | 'failed' | 'sent'
+  retry_count: number
+  created_at: string
+  next_retry_at: string | null
+  sent_at: string | null
+}
+
+export async function listFailedDeliveries(page: number) {
+  return (await api.get<ApiSuccess<{ items: DeliveryStatus[]; total: number }>>('/notifications/delivery/failed', {
+    params: { page, page_size: 10 },
+  })).data.data
+}
+
+export async function getDeliveryStatus(id: string) {
+  return (await api.get<ApiSuccess<DeliveryStatus>>(`/notifications/delivery/items/${id}`)).data.data
+}
+
+export async function replayDelivery(item: DeliveryStatus) {
+  return (await api.post<ApiSuccess<DeliveryStatus>>(`/notifications/delivery/items/${item.id}/replay`, {
+    observed_retry_at: item.next_retry_at,
+  })).data.data
+}
+
 export interface NotificationStreamCallbacks {
   lastEventId?: string
   signal?: AbortSignal

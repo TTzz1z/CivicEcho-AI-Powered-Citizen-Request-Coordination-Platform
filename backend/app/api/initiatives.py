@@ -145,6 +145,17 @@ def list_initiatives(
     return SuccessResponse(data={"items": [_view(row, principal) for row in rows], "page": page, "page_size": page_size, "total": total})
 
 
+@router.get("/showcase")
+def showcase(db: Session = Depends(get_db), principal: Principal = Depends(get_user_principal)):
+    # The demo identifier is stable, while the content always comes from the database.
+    from ..rain_showcase import sample_id
+    AuthorizationPolicy.require_roles(principal, "admin", "department_staff")
+    row = db.get(InitiativeModel, sample_id("initiative"))
+    if not row or (principal.role == "department_staff" and principal.department_id != row.department_id):
+        return SuccessResponse(data=None)
+    return SuccessResponse(data={"id": row.id, "title": row.title})
+
+
 @router.post("", status_code=201)
 def create_initiative(payload: InitiativeCreate, db: Session = Depends(get_db),
                       principal: Principal = Depends(get_user_principal)):
@@ -172,6 +183,12 @@ def get_initiative(initiative_id: str, db: Session = Depends(get_db),
     rounds = list(db.scalars(select(InitiativeRoundModel).where(InitiativeRoundModel.initiative_id == row.id)
                              .order_by(InitiativeRoundModel.number)))
     data["rounds"] = [_round_view(db, principal, item) for item in rounds]
+    category = db.get(CategoryModel, row.category_id)
+    department = db.get(DepartmentModel, row.department_id)
+    owner = db.get(UserModel, row.owner_user_id)
+    data.update(category_name=category.name if category else None,
+                department_name=department.name if department else None,
+                owner_name=owner.display_name if owner else None)
     data["aggregate_policy"] = "all_matching_incidents" if principal.role == "admin" else "authorized_department_incidents"
     legacy = db.get(InitiativeLegacyReviewModel, row.id)
     data["legacy_history"] = bool(legacy or (row.review_snapshot and not rounds))
@@ -201,6 +218,31 @@ def get_initiative(initiative_id: str, db: Session = Depends(get_db),
             data[name] = window_statistics(window, _visible_members(db, principal, window["members"]))
         data.setdefault("follow_up", None)
     return SuccessResponse(data=data)
+
+
+@router.get("/{initiative_id}/post-closure-check")
+def post_closure_check(initiative_id: str, page: int = Query(1, ge=1),
+                       page_size: int = Query(10, ge=1, le=100),
+                       db: Session = Depends(get_db), principal: Principal = Depends(get_user_principal)):
+    row = _find(db, initiative_id, principal)
+    last = db.scalar(select(InitiativeRoundModel).where(
+        InitiativeRoundModel.initiative_id == row.id, InitiativeRoundModel.reviewed_at.is_not(None)
+    ).order_by(InitiativeRoundModel.number.desc()).limit(1))
+    if row.status != "closed" or not last or not last.reviewed_at:
+        raise BusinessError("POST_CLOSURE_UNAVAILABLE", "结项复查记录不可用", 409)
+    now = datetime.now(timezone.utc)
+    captured = capture_windows(db, row, {"check": (last.reviewed_at + timedelta(microseconds=1), now)}, now)["check"]
+    members = _visible_members(db, principal, captured["members"])
+    stats = window_statistics(captured, members)
+    members.sort(key=lambda item: (item["occurred_at"], item["id"]), reverse=True)
+    items = members[(page - 1) * page_size:page * page_size]
+    allowed = IncidentService(db, principal).authorized_recurrence_ids(
+        [item["recurrence_of_id"] for item in items if item["recurrence_of_id"]])
+    result = [{"id": item["id"], "title": item["title"], "occurred_at": item["occurred_at"],
+               "recurrence_of_id": item["recurrence_of_id"] if item["recurrence_of_id"] in allowed else None,
+               "is_recurrence": bool(item["recurrence_of_id"])} for item in items]
+    return SuccessResponse(data={"stats": stats, "items": result, "page": page,
+                                 "page_size": page_size, "total": len(members), "checked_at": now})
 
 
 @router.get("/{initiative_id}/incidents")

@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getDashboard } from '../api/admin'
 import { getAiUsageStats } from '../api/aiUsage'
+import { getGovernanceShowcase, getInitiative } from '../api/initiatives'
 import { renderApp } from '../test/render'
 import type { Dashboard } from '../types'
 import { DashboardPage } from './DashboardPage'
@@ -23,6 +24,8 @@ vi.mock('../api/aiUsage', async () => {
     getAiUsageStats: vi.fn(),
   }
 })
+
+vi.mock('../api/initiatives', () => ({ getGovernanceShowcase: vi.fn(), getInitiative: vi.fn() }))
 
 vi.mock('../components/ChartPanel', () => ({
   ChartPanel: ({ label, onItemClick }: { label: string; onItemClick?: (p: { name?: string }) => void }) => (
@@ -56,7 +59,7 @@ const sampleDashboard: Dashboard = {
   ],
   department_distribution: [],
   department_sla: [
-    { department_name: '城市管理', total: 6, overdue: 1, overdue_rate: 17 },
+    { department_id: 7, department_name: '城市管理', total: 6, overdue: 1, overdue_rate: 17 },
   ],
   recent_tickets: [
     {
@@ -98,6 +101,7 @@ function TicketsTargetEcho() {
 describe('DashboardPage interactive cockpit', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(getGovernanceShowcase).mockResolvedValue(null)
     vi.mocked(getDashboard).mockResolvedValue(sampleDashboard)
     vi.mocked(getAiUsageStats).mockResolvedValue({
       total_calls: 120,
@@ -122,6 +126,19 @@ describe('DashboardPage interactive cockpit', () => {
       by_degrade_reason: [],
       timeseries: [],
     })
+  })
+
+  it('opens a data-backed governance comparison from the dashboard', async () => {
+    vi.mocked(getGovernanceShowcase).mockResolvedValue({ id: 'case-1', title: '示例治理' })
+    const baseline = { start: '2026-01-01T00:00:00Z', end: '2026-01-04T00:00:00Z', reports: 2, incidents: 1, recurrences: 0 }
+    vi.mocked(getInitiative).mockResolvedValue({ title: '示例治理', place_key: '示例地点', department_name: '责任部门', rounds: [
+      { number: 1, baseline, follow_up: { ...baseline, incidents: 1, recurrences: 1 } },
+      { number: 2, baseline, follow_up: { ...baseline, incidents: 0, recurrences: 0 } },
+    ] } as never)
+    renderApp(<MemoryRouter initialEntries={['/admin/dashboard']}><DashboardPage /></MemoryRouter>)
+    expect(await screen.findByText('示例治理')).toBeInTheDocument()
+    expect(screen.getAllByText(/基线 3 天：2 条申报、1 个事件/)).toHaveLength(2)
+    expect(screen.getByRole('link', { name: /查看治理详情/ })).toHaveAttribute('href', '/admin/initiatives?showcase=1')
   })
 
   it('renders donut center summary, AI efficacy strip, and drills down on status / type / department click', async () => {
@@ -194,4 +211,15 @@ describe('DashboardPage interactive cockpit', () => {
     await user.click(desc)
     expect(await screen.findByTestId('tickets-target')).toHaveTextContent('/admin/tickets/QT2026112600000099')
   })
+
+  it('drills into the same SLA population using the department ID', async () => {
+    const user = userEvent.setup()
+    renderApp(<MemoryRouter initialEntries={['/admin/dashboard']}><Routes>
+      <Route path="/admin/dashboard" element={<DashboardPage />} />
+      <Route path="/admin/tickets" element={<TicketsTargetEcho />} />
+    </Routes></MemoryRouter>)
+    await user.click(await screen.findByRole('link', { name: '城市管理' }))
+    expect(await screen.findByTestId('tickets-target')).toHaveTextContent('/admin/tickets?department_id=7&sla_population=true')
+  })
+
 })

@@ -138,8 +138,11 @@ test('部门提交实际处置，坐席复核后市民确认结果', async ({ pa
   try {
     await open(citizenPage, citizen, '/citizen' + path)
     await citizenPage.getByRole('button', { name: /确认结果并评价/ }).click()
+    await citizenPage.getByRole('radio', { name: '满意', exact: true }).check()
     await citizenPage.getByRole('dialog').getByRole('button', { name: '确认提交' }).click()
-    await expect(citizenPage.getByText('确认办结', { exact: false }).first()).toBeVisible()
+    await expect(citizenPage.getByTestId('ticket-focus-bar').getByRole('button', { name: /确认结果并评价/ })).toHaveCount(0)
+    await citizenPage.locator('.ticket-lifecycle summary').first().click()
+    await expect(citizenPage.getByText('市民评价 · 满意 · 确认办结')).toBeVisible()
     expect((await api<TicketDetail>(request, citizen, path)).status).toBe('closed')
   } finally {
     await citizenPage.close()

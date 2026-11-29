@@ -421,7 +421,8 @@ function ChatConversation({ sender }: { sender: string }) {
       )}
       {messages.length > 0 && (
         <>
-          <Typography.Title level={5} style={{ marginTop: 28 }}>快捷入口</Typography.Title>
+          <details style={{ marginTop: 28 }}>
+          <summary>快捷入口</summary>
           <Space direction="vertical" style={{ width: '100%' }}>
             {suggestions.map(s => (
               <Button key={s.hint} block style={{ textAlign: 'left' }} onClick={() => { setHistoryOpen(false); void submit(s.title, s.hint) }}>
@@ -429,6 +430,7 @@ function ChatConversation({ sender }: { sender: string }) {
               </Button>
             ))}
           </Space>
+          </details>
         </>
       )}
   </>

@@ -28,6 +28,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'E2E Docker environment failed to start.' }
   Invoke-E2ECompose exec -T -e SEED_PASSWORD -e SEED_PROFILE backend python -m app.seed
   if ($LASTEXITCODE -ne 0) { throw 'E2E seed failed.' }
+  Invoke-E2ECompose exec -T -e SEED_PASSWORD backend python -m app.seed --rain-only
+  if ($LASTEXITCODE -ne 0) { throw 'Governance case seed failed.' }
   if ($Suite -eq 'full') {
     $env:VITE_DEMO_MODE='false'
     Invoke-E2ECompose build frontend
@@ -39,7 +41,7 @@ try {
   Push-Location "$PSScriptRoot\..\frontend"
   try {
     if ($Suite -eq 'smoke') {
-      & ./node_modules/.bin/playwright.cmd test e2e/smoke.spec.ts e2e/boundary-regression.spec.ts e2e/backend-workflows.spec.ts --project=chromium
+      & ./node_modules/.bin/playwright.cmd test e2e/smoke.spec.ts e2e/boundary-regression.spec.ts e2e/backend-workflows.spec.ts e2e/routing-upgrade.spec.ts e2e/policy-handoff.spec.ts e2e/governance-showcase.spec.ts --project=chromium
     } else {
       & ./node_modules/.bin/playwright.cmd test --project=chromium
     }

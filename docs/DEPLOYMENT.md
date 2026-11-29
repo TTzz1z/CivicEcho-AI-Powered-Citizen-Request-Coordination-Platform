@@ -70,8 +70,24 @@ CI 的 `production-compose` 使用 `Dockerfile.clamav-mock` 做协议兼容探�
 
 ## 3. 启动与迁移
 
+### 升级已有本地演示
+
+在原项目目录沿用已有的 Compose 项目、配置和数据卷。PostgreSQL 和 MinIO 已健康运行时，更新应用服务即可。
+
 ```powershell
-Copy-Item .env.example .env
+docker compose up -d --build --no-deps --wait backend worker frontend
+docker compose exec -T backend alembic current
+docker compose exec -T backend alembic check
+docker compose ps
+docker compose port frontend 80
+```
+
+本次业务升级使用 `0039`。用现有账号登录，进入管理员「运营总览」，从案例卡查看两轮复查。已有工单和政策记录可直接使用。演示库尚缺柳溪巷案例时，按[演示指南](DEMO.md)追加该案例。旧版政策曾被下线且仍需在过渡期提供给市民时，管理员可按[政策交接说明](BACKEND_WORKFLOW.md)核实后恢复。
+
+### 首次安装
+
+```powershell
+if (!(Test-Path -LiteralPath .env)) { Copy-Item .env.example .env }
 # 编辑密钥后：
 docker compose pull --ignore-buildable
 docker compose build

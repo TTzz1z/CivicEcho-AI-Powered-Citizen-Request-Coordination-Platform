@@ -187,11 +187,16 @@ class WorkOrderService:
         previous = item.status
         item.assignee_user_id = assignee_user_id
         item.version += 1
+        if item.task_type == "primary":
+            ticket.assigned_user_id = assignee_user_id
+            ticket.version += 1
         self.repository.record(item, principal.user_id, "assign", previous, remark)
         try:
             self.audit.log(principal, "assign_work_order", resource_type="work_order", resource_id=item.id,
                        details={"assignee_user_id": assignee_user_id},
                        commit=False)
+            if item.task_type == "primary" and self.aftercare:
+                self.aftercare.enqueue("ticket_assigned", ticket, recipient_ids={assignee_user_id})
             self._commit_unit()
         except Exception:
             self._rollback_unit()
@@ -291,6 +296,8 @@ class WorkOrderService:
             self.audit.log(principal, "transfer_work_order", resource_type="work_order", resource_id=item.id,
                        details={"successor_id": successor.id, "target_department_id": target_department_id},
                        commit=False)
+            if item.task_type == "primary" and self.aftercare:
+                self.aftercare.enqueue("ticket_assigned", ticket)
             self._commit_unit()
         except Exception:
             self._rollback_unit()

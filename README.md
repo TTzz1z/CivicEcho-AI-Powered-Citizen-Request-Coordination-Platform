@@ -4,14 +4,22 @@ CivicEcho（AI-Powered Citizen Request Coordination Platform）是一个面向�
 
 AI 提供带来源引用的政策答复、工单草稿和办件建议（全程 `advisory_only=true`），工单的受理、派发、复核与办结严格由有权限的人员人工确认。
 
+## 柳溪巷的两轮积水治理
+
+两位居民报告同一处积水。一位关心轮椅能否通行，另一位关心楼栋入口。坐席把两张工单关联到同一事件，部门共享勘查结果，再分别答复两位居民。
+
+第一次清掏后，三天观察期内坡道又积水一次。第二轮调整截水沟坡度、增加防回流挡片，接下来的三天记录为零次复发。管理员从「运营总览」进入两轮对照，可点开对应事件，也可单独核查结项后新发生的事件。以下截图取自本地合成案例。[四角色演示步骤](docs/DEMO.md)
+
+![柳溪巷两轮复查，第一轮记录一次复发，第二轮三天观察期内为零](docs/images/workspace/governance-reviews-desktop.png)
+
 ## 关键量化指标
 
 | 维度 | 实测结果 | 详细证据 |
 | --- | --- | --- |
 | 数据库与迁移 | PostgreSQL 16 + `pgvector` HNSW + `pg_trgm` GIN，Alembic **`0039 (head)`**（无模型漂移） | [数据库设计](docs/database-design.md) |
-| 后端回归与静态门禁 | 隔离 PostgreSQL 上 pytest **309 项通过**。Ruff 通过，`alembic check` 无差异 | [后端工作流与验收](docs/BACKEND_WORKFLOW.md) |
-| 前端回归 | TypeScript 类型检查通过，Vitest **139 项通过**，本地 Chromium 全量 **76 项通过**。默认冒烟覆盖共同处置、治理复查和政策原文预览，全量另含生产入口与窄屏验证 | [工作台业务回归](docs/BACKEND_WORKFLOW.md) · [测试门禁](docs/TESTING.md) |
-| 知识库评测 | 本轮 20 题合成政策离线回放零执行异常；引用正确 **20/20**、平均引用精度 **0.76**、事实关键词覆盖 **6/20**，未进行人工忠实度评分。此前 15 题真模型评测和 99 题离线回放见报告 | [政策核对包](backend/evaluation/policy_review_20.md) · [历史 RAG 评测](docs/RAG_EVALUATION.md) |
+| 后端回归与静态门禁 | 隔离 PostgreSQL 上 pytest **330 项通过**。Ruff 通过，`alembic check` 无差异 | [后端工作流与验收](docs/BACKEND_WORKFLOW.md) |
+| 前端回归 | TypeScript 类型检查通过，Vitest **147 项通过**，本地 Chromium 全量 **80 项通过**。其中默认冒烟 **17 项**，涵盖主办改派、部门统计下钻、政策按生效时间交接和柳溪巷两轮治理 | [浏览器验收](docs/TEST_READY.md) · [测试说明](docs/TESTING.md) |
+| 知识库评测 | 此前的 20 道合成政策题离线回放全部完成，引用正确 **20/20**、平均引用精度 **0.76**、事实关键词覆盖 **6/20**。该批次没有人工忠实度评分。另有 15 题真模型评测和 99 题离线回放记录 | [政策核对包](backend/evaluation/policy_review_20.md) · [历史 RAG 评测](docs/RAG_EVALUATION.md) |
 | 容量与准生产演练 | 1,200 工单 / 1,200 分块 1,200 次采样全 200（单并发 p95 **11.5–37.0 ms**）；7 服务隔离生产栈（Caddy + SeaweedFS + ClamAV）HTTPS、`/docs` 404、EICAR 422 拦截及损坏备份拦截恢复全通过 | [容量基线](docs/PERFORMANCE_BASELINE.md) · [生产演练](docs/PRODUCTION_ACCEPTANCE.md) |
 
 ## 架构与验收证据导航

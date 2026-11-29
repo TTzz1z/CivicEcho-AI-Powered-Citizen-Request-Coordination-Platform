@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from ..authorization import AuthorizationPolicy, Principal
 from ..config import get_settings
-from ..sla import sla_filter
+from ..sla import calendar_thresholds, sla_filter
 from ..models import AppealModel, FollowUpTaskModel, NotificationModel, PhoneFollowUpRecordModel, TicketModel
 
 logger = logging.getLogger(__name__)
@@ -261,7 +261,8 @@ class AftercareRepository:
         return items, total
 
     def _sla_tickets(self, state, now, due_soon_hours) -> list[TicketModel]:
-        return list(self.db.scalars(select(TicketModel).where(sla_filter(state, now, due_soon_hours))).all())
+        thresholds = calendar_thresholds(self.db, now, due_soon_hours) if state == "due_soon" else None
+        return list(self.db.scalars(select(TicketModel).where(sla_filter(state, now, due_soon_hours, thresholds))).all())
 
     def due_soon_tickets(self, threshold: datetime, *, now: datetime | None = None) -> list[TicketModel]:
         now = now or datetime.now(timezone.utc)

@@ -88,6 +88,10 @@ export async function withdrawKbDocument(docId: number, reason = ''): Promise<vo
   await api.post(`${BASE}/documents/${docId}/withdraw`, { reason })
 }
 
+export async function restoreKbDocument(docId: number, reason: string): Promise<void> {
+  await api.post(`${BASE}/documents/${docId}/restore`, { reason })
+}
+
 export async function expireKbDocument(docId: number, reason = ''): Promise<void> {
   await api.post(`${BASE}/documents/${docId}/expire`, { reason })
 }

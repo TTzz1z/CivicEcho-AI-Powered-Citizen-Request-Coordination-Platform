@@ -2,6 +2,8 @@ import { cleanup, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
+import { listDepartmentStaff } from '../api/admin'
+import { transferWorkOrder } from '../api/tickets'
 import { renderApp } from '../test/render'
 import { WorkOrderPanel } from './WorkOrderPanel'
 import type { TicketDetail, User } from '../types'
@@ -10,7 +12,10 @@ const startWorkOrder = vi.fn()
 const onChanged = vi.fn()
 
 vi.mock('../api/admin', () => ({
-  listDepartments: vi.fn().mockResolvedValue([{ id: 1, name: '市政', is_active: true }]),
+  listDepartments: vi.fn().mockResolvedValue([
+    { id: 1, name: '市政', is_active: true },
+    { id: 2, name: '排水管理', is_active: true },
+  ]),
   listDepartmentStaff: vi.fn().mockResolvedValue([]),
 }))
 
@@ -59,7 +64,7 @@ const ticket = {
   }],
 } as unknown as TicketDetail
 
-describe('WorkOrderPanel 409', () => {
+describe('WorkOrderPanel', () => {
   afterEach(cleanup)
 
   beforeEach(() => {
@@ -74,5 +79,20 @@ describe('WorkOrderPanel 409', () => {
     await userEvent.click(screen.getByRole('button', { name: '确认提交' }))
     await vi.waitFor(() => expect(startWorkOrder).toHaveBeenCalled())
     expect(onChanged).toHaveBeenCalled()
+  })
+
+  it('lets department staff transfer to another department without reading its staff directory', async () => {
+    const user = userEvent.setup()
+    renderApp(<WorkOrderPanel ticket={ticket} user={staff} onChanged={onChanged} />)
+    await user.click(screen.getByRole('button', { name: /转派$/ }))
+    await user.click(screen.getByLabelText('目标部门'))
+    await user.click(await screen.findByText('排水管理'))
+    expect(screen.getByText('转派后由接收部门指定责任人。')).toBeVisible()
+    await user.type(screen.getByLabelText('操作说明'), '现场确认需要排水管理部门接办')
+    await user.click(screen.getByRole('button', { name: '确认提交' }))
+    await vi.waitFor(() => expect(transferWorkOrder).toHaveBeenCalledWith(ticket.ticket_id, 'wo-1', {
+      version: 1, target_department_id: 2, assignee_user_id: undefined, remark: '现场确认需要排水管理部门接办',
+    }))
+    expect(listDepartmentStaff).not.toHaveBeenCalled()
   })
 })

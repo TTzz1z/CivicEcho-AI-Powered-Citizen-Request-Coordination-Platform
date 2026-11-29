@@ -290,13 +290,13 @@ test('治理专项由管理员启动、责任部门实施并在观察期后保�
   await expect(page.getByText(/复查快照/).first()).toBeVisible()
   await page.getByLabel('选择治理轮次').click()
   await page.getByRole('option', { name: /第 1 轮/ }).click()
-  await expect(page.getByText('措施：清理排水口并设置定期巡查')).toBeVisible()
-  await expect(page.getByText('结论：复查窗口内无新增独立事件，保持定期巡查')).toBeVisible()
+  await expect(page.getByText('措施：清理排水口并设置定期巡查').last()).toBeVisible()
+  await expect(page.getByText('结论：复查窗口内无新增独立事件，保持定期巡查', { exact: true })).toBeVisible()
   await expect(page.getByText(eventTitle, { exact: true })).toBeVisible()
   await page.getByLabel('选择治理轮次').click()
   await page.getByRole('option', { name: /第 2 轮/ }).click()
-  await expect(page.getByText('措施：第二轮增加雨季巡查')).toBeVisible()
-  await expect(page.getByText('结论：第二轮复查继续保持巡查')).toBeVisible()
+  await expect(page.getByText('措施：第二轮增加雨季巡查').last()).toBeVisible()
+  await expect(page.getByText('结论：第二轮复查继续保持巡查', { exact: true })).toBeVisible()
   await expect(page.getByText(eventTitle, { exact: true })).toBeVisible()
   await page.setViewportSize({ width: 390, height: 780 })
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
@@ -351,8 +351,9 @@ async function twoPagePolicyPdf(page: Page, lines: string[]) {
 test('政策咨询保留授权引用并在当前工作台定位原文页', async ({ page, request }) => {
   test.setTimeout(120_000)
   const [admin, citizen] = await Promise.all([loginToken(request, 'admin_local'), loginToken(request, 'citizen_local')])
-  const title = '验收专用蓝鹭排水巡查政策 ' + randomUUID().slice(0, 6)
-  const lines = ['蓝鹭排水巡查政策。', '蓝鹭排水巡查申请需要填写登记表，提供现场照片和设施具体位置。', '蓝鹭排水巡查办理材料以本页为准。', '申请人可在线提交蓝鹭排水巡查登记表。']
+  const marker = randomUUID().slice(0, 8)
+  const title = '验收专用蓝鹭排水巡查政策 ' + marker
+  const lines = [`蓝鹭排水巡查政策 ${marker}。`, `蓝鹭排水巡查申请 ${marker} 需要填写登记表，提供现场照片和设施具体位置。`, `蓝鹭排水巡查办理材料 ${marker} 以本页为准。`, `申请人可在线提交蓝鹭排水巡查 ${marker} 登记表。`]
   const content = 'Searchable header with more than forty characters here\n' + lines.join('')
   const sourcePdf = await twoPagePolicyPdf(page, lines)
   const upload = await request.post('/api/v1/kb/documents/upload', {
@@ -365,6 +366,7 @@ test('政策咨询保留授权引用并在当前工作台定位原文页', async
   expect(upload.ok(), 'upload source PDF').toBeTruthy()
   const source = (await upload.json()).data as { id: number; version: number }
   const path = '/kb/documents/' + source.id
+  try {
   const initial = await call<{ meta: { ocr_required_pages: number[] } }>(request, path, admin)
   expect(initial.meta.ocr_required_pages).toEqual([1])
   await login(page, 'admin_local', '/admin/dashboard')
@@ -424,7 +426,7 @@ test('政策咨询保留授权引用并在当前工作台定位原文页', async
   expect((await request.get(downloadPath + '?version=' + source.version)).status()).toBe(401)
 
   await login(page, 'citizen_local', '/citizen/policy')
-  await page.getByLabel('政策咨询问题').fill('蓝鹭排水巡查申请需要提交什么办理材料？')
+  await page.getByLabel('政策咨询问题').fill(`蓝鹭排水巡查 ${marker} 申请需要提交什么办理材料？`)
   await page.getByRole('button', { name: '查询政策' }).click()
   await expect(page.getByRole('button', { name: '重新生成' })).toBeVisible({ timeout: 30_000 })
   const citation = page.getByTestId('policy-citations').getByText(title, { exact: true })
@@ -442,4 +444,14 @@ test('政策咨询保留授权引用并在当前工作台定位原文页', async
   await expect(page.getByTestId('policy-source-preview').getByRole('status')).toHaveText('第 2 页，共 2 页')
   await page.setViewportSize({ width: 320, height: 780 })
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  } finally {
+    const detail = await request.get('/api/v1' + path, { headers: auth(admin) })
+    expect(detail.ok()).toBeTruthy()
+    if ((await detail.json()).data.status === 'PUBLISHED') {
+      const withdrawn = await request.post('/api/v1' + path + '/withdraw', { headers: auth(admin), data: { reason: '验收完成' } })
+      expect(withdrawn.ok(), await withdrawn.text()).toBeTruthy()
+      const verified = await request.get('/api/v1' + path, { headers: auth(admin) })
+      expect((await verified.json()).data.status).toBe('WITHDRAWN')
+    }
+  }
 })

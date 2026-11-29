@@ -17,6 +17,7 @@ import { listNotificationChannels, listNotifications, notificationKeys, readAllN
 import { useAuth } from '../auth/AuthContext'
 import { ErrorState } from '../components/ErrorState'
 import { PageHeader } from '../components/PageHeader'
+import { NotificationRecovery } from '../components/NotificationRecovery'
 import { WorkspaceError } from '../components/WorkspaceState'
 import type { NotificationItem } from '../types'
 
@@ -186,6 +187,8 @@ export function NotificationsPage() {
       {(readAll.isError || readOne.isError) && (
         <WorkspaceError error={readAll.error ?? readOne.error} fallback="无法标记通知，请重试" />
       )}
+
+      {user?.role === 'admin' && <NotificationRecovery adminId={user.id} />}
 
       <div className="inbox-toolbar surface">
         <Segmented

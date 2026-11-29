@@ -6,6 +6,8 @@ import type { EChartsOption } from 'echarts'
 import dayjs from 'dayjs'
 import { Link, useNavigate } from 'react-router-dom'
 import { getDashboard } from '../api/admin'
+import { getGovernanceShowcase, getInitiative } from '../api/initiatives'
+import { demoMode } from '../demoMode'
 import { getAiUsageStats } from '../api/aiUsage'
 import { ChartPanel } from '../components/ChartPanel'
 import { OperationsTrend } from '../components/OperationsTrend'
@@ -68,6 +70,8 @@ export function DashboardPage() {
     retry: false,
     staleTime: 60_000,
   })
+  const showcase = useQuery({ queryKey: ['governance-showcase'], queryFn: getGovernanceShowcase, enabled: demoMode, retry: false })
+  const governance = useQuery({ queryKey: ['initiative', showcase.data?.id], queryFn: () => getInitiative(showcase.data!.id), enabled: demoMode && !!showcase.data, retry: false })
   const data = query.data
   const reducedMotion = typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
@@ -94,8 +98,8 @@ export function DashboardPage() {
     if (!name) return
     navigate(`/admin/tickets?request_type=${encodeURIComponent(name)}`)
   }
-  const drillToDepartment = (departmentName: string) => {
-    navigate(`/admin/tickets?keyword=${encodeURIComponent(departmentName)}`)
+  const drillToDepartment = (departmentId: number) => {
+    navigate(`/admin/tickets?department_id=${departmentId}&sla_population=true`)
   }
 
   const statusOption = useMemo<EChartsOption>(() => ({
@@ -127,6 +131,17 @@ export function DashboardPage() {
     {!data ? query.isError ? <WorkspaceError error={query.error} fallback="运营数据加载失败。" retry={() => void query.refetch()} />
       : <Card className="surface"><WorkspaceLoading label="加载运营数据" /></Card> : <>
       {query.isError && <WorkspaceError error={query.error} fallback="刷新失败，暂时展示上一次加载的数据。" retry={() => void query.refetch()} />}
+      {governance.data?.rounds && governance.data.rounds.length > 1 && <Card className="surface" title={governance.data.title} style={{ marginBottom: 16 }}
+        extra={<Link to="/admin/initiatives?showcase=1">查看治理详情 <ArrowRightOutlined aria-hidden /></Link>}>
+        <p>人工复查快照 · {governance.data.place_key} · {governance.data.department_name || '责任部门'}</p>
+        <Space size="large" wrap>
+          {governance.data.rounds.map(round => round.baseline && round.follow_up && <div key={round.number}>
+            <strong>第 {round.number} 轮</strong><br />
+            基线 {dayjs(round.baseline.end).diff(dayjs(round.baseline.start), 'hour', true) / 24} 天：{round.baseline.reports} 条申报、{round.baseline.incidents} 个事件、{round.baseline.recurrences} 个复发<br />
+            实施后 {dayjs(round.follow_up.end).diff(dayjs(round.follow_up.start), 'hour', true) / 24} 天：{round.follow_up.reports} 条申报、{round.follow_up.incidents} 个事件、{round.follow_up.recurrences} 个复发
+          </div>)}
+        </Space>
+      </Card>}
       <section className="ops-metrics" aria-label="运营指标">
         {data.metrics.map((metric) => {
           const Icon = metricIcons[metric.key as keyof typeof metricIcons] ?? ClockCircleOutlined
@@ -203,7 +218,7 @@ export function DashboardPage() {
           <WorkspaceTableRegion label="部门 SLA 统计">
             <Table
               size="small"
-              rowKey="department_name"
+              rowKey="department_id"
               rowClassName="ce-row-clickable"
               pagination={false}
               dataSource={data.department_sla}
@@ -211,7 +226,7 @@ export function DashboardPage() {
               onRow={(record) => ({
                 onClick: (event) => {
                   if (shouldIgnoreRowClick(event)) return
-                  drillToDepartment(record.department_name)
+                  drillToDepartment(record.department_id)
                 },
               })}
               columns={[
@@ -219,10 +234,10 @@ export function DashboardPage() {
                   title: '责任部门',
                   dataIndex: 'department_name',
                   rowScope: 'row',
-                  render: (name: string) => (
+                  render: (name: string, record) => (
                     <Link
                       className="ops-dept-link"
-                      to={`/admin/tickets?keyword=${encodeURIComponent(name)}`}
+                      to={`/admin/tickets?department_id=${record.department_id}&sla_population=true`}
                       onClick={(e) => e.stopPropagation()}
                     >
                       {name}
@@ -231,8 +246,8 @@ export function DashboardPage() {
                 },
                 { title: '纳入统计', dataIndex: 'total', align: 'right' },
                 { title: '超时工单', dataIndex: 'overdue', align: 'right' },
-                { title: '超时率', dataIndex: 'overdue_rate', width: 143, render: (value) =>
-                  <Progress percent={value} size="small" strokeColor={value > 0 ? '#e11d48' : '#09090b'} /> },
+                { title: '超时率', dataIndex: 'overdue_rate', width: 143, render: (value, record) =>
+                  <Progress aria-label={`${record.department_name}超时率`} percent={value} size="small" strokeColor={value > 0 ? '#e11d48' : '#09090b'} /> },
               ]}
             />
           </WorkspaceTableRegion>

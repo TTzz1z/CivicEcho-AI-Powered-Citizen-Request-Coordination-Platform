@@ -9,6 +9,7 @@ export const civicTheme: ThemeConfig = {
     colorText: '#09090b',
     colorTextSecondary: '#52525b',
     colorTextTertiary: '#626a79',
+    colorTextPlaceholder: '#626a79',
     colorBgLayout: '#f4f5f7',
     colorBgContainer: '#ffffff',
     colorBgElevated: '#ffffff',

@@ -119,6 +119,26 @@ def save_round(db, ticket, *, start=None, calendar=None, original_deadline=False
     return record
 
 
+def service_seconds(start, stop, calendar=None):
+    """Signed service time between two instants, using the round snapshot."""
+    if calendar is None or calendar.mode == "continuous":
+        return (stop - start).total_seconds()
+    if stop < start:
+        return -service_seconds(stop, start, calendar)
+    return sum((end - begin).total_seconds() for begin, end in _intervals(calendar, start, stop))
+
+
+def active_round_calendar(db, ticket):
+    if "current_round" in ticket.__dict__:
+        record = ticket.__dict__["current_round"]
+        if record is None:
+            return None
+        return record.accept_calendar if ticket.status == "pending" else record.calendar
+    record = get_round(db, ticket)
+    calendar_id = (record.accept_calendar_id if ticket.status == "pending" else record.calendar_id) if record else None
+    return db.get(SlaCalendarModel, calendar_id) if calendar_id else None
+
+
 def resume_deadline(ticket, now, calendar):
     start = ticket.sla_paused_at
     deadline = ticket.resolve_due_at

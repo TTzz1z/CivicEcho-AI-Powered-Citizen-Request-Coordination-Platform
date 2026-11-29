@@ -265,8 +265,8 @@ export function KbRagPanel({ title, eyebrow, description, enableFilters = false 
           </Form.Item>
         </Form>
 
-        <div className="ce-policy-quick" aria-label="高频政策快捷提问">
-          <div className="ce-policy-quick-label">高频政策快捷提问</div>
+        <details className="ce-policy-quick" open={!result && !streamingResult}>
+          <summary className="ce-policy-quick-label">高频政策快捷提问</summary>
           <div className="ce-policy-chips">
             {QUICK_POLICY_QUESTIONS.map(question => (
               <button
@@ -280,7 +280,7 @@ export function KbRagPanel({ title, eyebrow, description, enableFilters = false 
               </button>
             ))}
           </div>
-        </div>
+        </details>
       </Card>
 
       {phase === 'retrieving' && (

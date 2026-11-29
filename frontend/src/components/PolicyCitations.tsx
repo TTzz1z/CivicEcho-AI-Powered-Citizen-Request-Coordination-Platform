@@ -162,6 +162,11 @@ function PolicyCitationsContent({ citations, noEvidence, compact, canReadDocumen
   const [preview, setPreview] = useState(false)
   const items = filterDisplayCitations(citations, noEvidence)
   if (!items.length) return null
+  const groups = new Map<string, KbCitation[]>()
+  items.forEach(c => {
+    const key = c.doc_id > 0 ? String(c.doc_id) : `source-${c.index}`
+    groups.set(key, [...(groups.get(key) ?? []), c])
+  })
 
   return (
     <div data-testid="policy-citations" style={{ marginTop: compact ? 8 : 12 }}>
@@ -172,13 +177,14 @@ function PolicyCitationsContent({ citations, noEvidence, compact, canReadDocumen
       )}
       <Collapse
         size="small"
-        items={items.map(c => {
+        items={Array.from(groups.entries()).map(([key, sources]) => {
+          const c = sources[0]
           const authority = c.issuing_authority || c.department
           return {
-            key: String(c.index),
+            key,
             label: (
               <Space wrap>
-                <Tag color="blue">来源{c.index}</Tag>
+                {sources.map(source => <Tag color="blue" key={source.index}>来源{source.index}</Tag>)}
                 <Typography.Text strong>{c.title}</Typography.Text>
                 {c.doc_number && <Typography.Text type="secondary">{c.doc_number}</Typography.Text>}
                 {authority && <Tag>{authority}</Tag>}
@@ -188,8 +194,11 @@ function PolicyCitationsContent({ citations, noEvidence, compact, canReadDocumen
               </Space>
             ),
             children: <>
-              <CitationDetail citation={c} />
-              <Button type="link" onClick={() => setSelected(c)} aria-label={`查看详情：${c.title}`} style={{ paddingInline: 0 }}>查看详情</Button>
+              {sources.map(source => <div key={source.index}>
+                <Typography.Text strong>来源{source.index}{citationPages(source) ? ` · ${citationPages(source)}` : ''}</Typography.Text>
+                <CitationDetail citation={source} />
+                <Button type="link" onClick={() => setSelected(source)} aria-label={`查看详情：${source.title}${sources.length > 1 ? ` 来源${source.index}` : ''}`} style={{ paddingInline: 0 }}>查看详情</Button>
+              </div>)}
             </>,
           }
         })}

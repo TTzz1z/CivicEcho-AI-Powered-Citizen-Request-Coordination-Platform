@@ -30,6 +30,21 @@ def test_department_membership_requires_frozen_and_current_authorization():
     assert [item["id"] for item in _visible_members(DB(), principal, members)] == ["still-authorized"]
 
 
+def test_showcase_missing_or_outside_department_returns_empty():
+    from app.api.initiatives import showcase
+    class DB:
+        def __init__(self, row):
+            self.row = row
+        def get(self, model, key):
+            return self.row
+    admin = SimpleNamespace(role='admin', kind='user')
+    staff = SimpleNamespace(role='department_staff', department_id=3, kind='user')
+    row = SimpleNamespace(id='case', title='案例', department_id=4)
+    assert showcase(db=DB(None), principal=admin).data is None
+    assert showcase(db=DB(row), principal=staff).data is None
+    assert showcase(db=DB(row), principal=admin).data['id'] == 'case'
+
+
 def test_postgres_api_rounds_scope_and_late_commit():
     """Review freezes committed membership; each reader sees only authorized events."""
     from uuid import uuid4
@@ -171,6 +186,38 @@ def test_postgres_api_rounds_scope_and_late_commit():
     assert call('admin', 'GET', path + '/incidents?window=baseline&round_number=1')['total'] == 2
     assert call('admin', 'GET', path + '/incidents?window=baseline&round_number=2')['total'] == 3
     assert call('staff', 'GET', path)['rounds'][0]['baseline']['incidents'] == 1
+    # A new event after closure is a live check, never a rewrite of either review.
+    post_id = str(uuid4())
+    with SessionLocal.begin() as db:
+        db.add(IncidentModel(id=post_id, title='结项后复发', location=location, place_key=place_key(location),
+                             category_id=ids['category'], occurred_at=datetime.now(timezone.utc),
+                             recurrence_of_id=visible_id, status='processing'))
+        db.flush()
+        db.add(WorkOrderModel(id=str(uuid4()), work_order_no=uuid4().hex, incident_id=post_id,
+                              incident_round=1, task_type='primary', department_id=ids['a'],
+                              status='pending', instructions='人工核查'))
+    # An event exactly at the review time is not after closure.
+    boundary_id = str(uuid4())
+    with SessionLocal.begin() as db:
+        reviewed_at = db.get(InitiativeRoundModel, (item['id'], 2)).reviewed_at
+        db.add(IncidentModel(id=boundary_id, title='边界事件', location=location, place_key=place_key(location),
+                             category_id=ids['category'], occurred_at=reviewed_at, status='processing'))
+    hidden_post = str(uuid4())
+    with SessionLocal.begin() as db:
+        db.add(IncidentModel(id=hidden_post, title='其他部门结项后事件', location=location,
+                             place_key=place_key(location), category_id=ids['category'],
+                             occurred_at=datetime.now(timezone.utc), status='processing'))
+        db.flush()
+        db.add(WorkOrderModel(id=str(uuid4()), work_order_no=uuid4().hex, incident_id=hidden_post,
+                              incident_round=1, task_type='primary', department_id=ids['b'],
+                              status='pending', instructions='人工核查'))
+    check = call('staff', 'GET', path + '/post-closure-check')
+    assert check['stats']['incidents'] == 1 and check['stats']['recurrences'] == 1
+    assert [entry['id'] for entry in check['items']] == [post_id]
+    assert call('admin', 'GET', path + '/post-closure-check')['stats']['incidents'] == 2
+    assert call('admin', 'GET', path)['rounds'] == detail['rounds']
+    assert call('admin', 'GET', path)['status'] == 'closed'
+    call('other', 'GET', path + '/post-closure-check', expected=403)
     with SessionLocal.begin() as db:
         order = db.query(WorkOrderModel).filter_by(incident_id=visible_id).one()
         order.status = 'returned'

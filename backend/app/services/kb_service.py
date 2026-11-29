@@ -20,7 +20,7 @@ from typing import Any, Optional
 
 from opentelemetry import trace
 from sqlalchemy import and_, case as sa_case, func, or_, select, text
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, aliased, selectinload
 
 from ..ai_schemas import (
     build_conservative_rag_answer,
@@ -407,6 +407,7 @@ class KnowledgeBaseService:
         new_doc = KbDocumentModel(
             title=title or parent.title,
             doc_number=parent.doc_number,
+            issuing_authority=parent.issuing_authority,
             department_id=parent.department_id,
             published_department_id=parent.published_department_id or parent.department_id,
             kb_type=parent.kb_type,
@@ -632,7 +633,7 @@ class KnowledgeBaseService:
                        resource_type="kb_document", resource_id=str(doc.id), details={"comment": comment})
 
     def _publish_internal(self, doc: KbDocumentModel, principal: Principal, comment: str = ""):
-        """Index first; only mark PUBLISHED (and withdraw old) after index_status=ready."""
+        """Index first, then publish; effective dates govern the version handoff."""
         doc = self.db.get(KbDocumentModel, doc.id, with_for_update=True, populate_existing=True)
         if doc is None:
             raise BusinessError("DOCUMENT_NOT_FOUND", "知识文档不存在", 404)
@@ -644,14 +645,15 @@ class KnowledgeBaseService:
         replaces_id = doc.replaces_doc_id
         source_content, source_status = doc.raw_content, doc.status
         self._parse_and_index(doc, principal)
-        # Indexing commits its lease and activation. Reacquire the same row lock
-        # before publishing and recheck the gate after those transaction gaps.
+        # Indexing commits its lease and activation. Serialize final publication
+        # with every other branch of this version tree before locking the leaf.
+        path = self._lock_version_tree(doc.id)
         doc = self.db.get(KbDocumentModel, doc.id, with_for_update=True, populate_existing=True)
         if doc is not None:
             pending = json.loads(doc.meta_json or "{}").get("ocr_required_pages", [])
             if pending:
                 raise BusinessError("OCR_REVIEW_REQUIRED", "文档仍有缺少文本的页面待复核", 409, {"pages": pending})
-            if doc.raw_content != source_content or doc.status != source_status:
+            if doc.raw_content != source_content or doc.status != source_status or doc.replaces_doc_id != replaces_id:
                 raise BusinessError("INDEX_SOURCE_CHANGED", "文档已更新，请重新审核", 409)
         if not doc or doc.index_status != "ready":
             # Keep DRAFT/REVIEWING (or prior non-published status); old published stays live.
@@ -662,17 +664,17 @@ class KnowledgeBaseService:
                 {"index_status": getattr(doc, "index_status", None)},
             )
         now = datetime.now(timezone.utc)
+        if doc.expires_at and _as_utc(doc.expires_at) <= _as_utc(doc.effective_at or now):
+            raise BusinessError("INVALID_POLICY_DATES", "失效时间必须晚于生效时间", 409)
+        self._require_uncontested_version_path(path)
         doc.status = "PUBLISHED"
         doc.published_at = now
         doc.published_by_user_id = principal.user_id
         doc.review_comment = comment
         if not doc.effective_at:
             doc.effective_at = doc.published_at
-        # Withdraw replaced document only after new version is PUBLISHED + ready.
-        if replaces_id:
-            old = self.db.get(KbDocumentModel, replaces_id)
-            if old and old.status == "PUBLISHED":
-                old.status = "WITHDRAWN"
+        # Keep earlier versions published: the effective-date predicate selects
+        # exactly the current version and permits withdrawal of a successor.
         self.db.flush()
 
     def withdraw_document(self, doc_id: int, principal: Principal, reason: str = ""):
@@ -694,6 +696,69 @@ class KnowledgeBaseService:
         doc.expires_at = datetime.now(timezone.utc)
         self.audit.log(principal, "kb_doc_expire",
                        resource_type="kb_document", resource_id=str(doc.id), details={"reason": reason})
+
+    def restore_withdrawn_document(self, doc_id: int, principal: Principal, reason: str):
+        """Explicit, audited repair of a withdrawn version; never infer intent."""
+        if principal.kind != "user" or principal.role != "admin":
+            raise PermissionDenied("只有管理员可以恢复已下线文档")
+        if not reason.strip():
+            raise BusinessError("REASON_REQUIRED", "恢复文档须填写核实理由", 422)
+        path = self._lock_version_tree(doc_id)
+        doc = self.db.get(KbDocumentModel, doc_id, with_for_update=True, populate_existing=True)
+        if doc is None:
+            raise BusinessError("DOCUMENT_NOT_FOUND", "知识文档不存在", 404)
+        if doc.status != "WITHDRAWN":
+            raise BusinessError("INVALID_STATUS", "只有已下线文档可以恢复", 409)
+        pending = json.loads(doc.meta_json or "{}").get("ocr_required_pages", [])
+        if pending:
+            raise BusinessError("OCR_REVIEW_REQUIRED", "文档仍有缺少文本的页面待复核", 409, {"pages": pending})
+        if doc.parse_status != "done" or doc.index_status != "ready":
+            raise BusinessError("INDEX_NOT_READY", "恢复前请先重建并核对索引", 409)
+        if doc.expires_at and _as_utc(doc.expires_at) <= datetime.now(timezone.utc):
+            raise BusinessError("DOCUMENT_EXPIRED", "已到期文档不能恢复发布", 409)
+        self._require_uncontested_version_path(path)
+        doc.status = "PUBLISHED"
+        self.audit.log(principal, "kb_doc_restore", resource_type="kb_document",
+                       resource_id=str(doc.id), details={"reason": reason.strip()})
+
+    def _version_path(self, doc_id: int) -> list[tuple[int, Optional[int]]]:
+        path = []
+        seen = set()
+        current_id = doc_id
+        while current_id is not None:
+            if current_id in seen:
+                raise BusinessError("VERSION_CONFLICT", "文档版本关系存在循环，请联系管理员", 409)
+            seen.add(current_id)
+            row = self.db.execute(select(KbDocumentModel.id, KbDocumentModel.replaces_doc_id).where(
+                KbDocumentModel.id == current_id
+            )).one_or_none()
+            if row is None:
+                raise BusinessError("DOCUMENT_NOT_FOUND", "文档或其版本来源不存在", 404)
+            path.append((row.id, row.replaces_doc_id))
+            current_id = row.replaces_doc_id
+        return path
+
+    def _lock_version_tree(self, doc_id: int) -> list[tuple[int, Optional[int]]]:
+        path = self._version_path(doc_id)
+        self.db.get(KbDocumentModel, path[-1][0], with_for_update=True, populate_existing=True)
+        if self._version_path(doc_id) != path:
+            raise BusinessError("VERSION_CONFLICT", "文档版本关系已变化，请刷新后重试", 409)
+        return path
+
+    def _require_uncontested_version_path(self, path: list[tuple[int, Optional[int]]]) -> None:
+        for child_id, parent_id in path:
+            if parent_id is not None and self._has_published_sibling_branch(parent_id, child_id):
+                raise BusinessError("VERSION_CONFLICT", "该版本的其他分支已有已发布版本", 409)
+
+    def _has_published_sibling_branch(self, parent_id: int, doc_id: int) -> bool:
+        branches = select(KbDocumentModel.id.label("id")).where(
+            KbDocumentModel.replaces_doc_id == parent_id, KbDocumentModel.id != doc_id,
+        ).cte("kb_competing_branches", recursive=True)
+        child = aliased(KbDocumentModel)
+        branches = branches.union_all(select(child.id).join(branches, child.replaces_doc_id == branches.c.id))
+        return self.db.scalar(select(KbDocumentModel.id).join(
+            branches, KbDocumentModel.id == branches.c.id
+        ).where(KbDocumentModel.status == "PUBLISHED").limit(1)) is not None
 
     # ====================================================================
     # Parsing & indexing
@@ -1014,15 +1079,27 @@ class KnowledgeBaseService:
         if not rows:
             return []
         ids = [row[0] for row in rows]
-        versions = list(self.db.scalars(
-            select(KbDocumentModel).where(KbDocumentModel.id.in_(ids))
-        ).all())
+        checked_at = datetime.now(timezone.utc)
+        current = _current_publication(checked_at)
+        stmt = self._apply_visibility_filter(
+            select(KbDocumentModel, current.label("publication_current")).where(KbDocumentModel.id.in_(ids)),
+            principal,
+        )
+        if not (principal.kind == "user" and principal.role == "admin"):
+            readable = current
+            if principal.kind == "user" and principal.role == "department_staff" and principal.department_id is not None:
+                readable = or_(current, KbDocumentModel.department_id == principal.department_id)
+            stmt = stmt.where(readable)
+        rows = self.db.execute(stmt).all()
+        versions = []
+        for version, is_current in rows:
+            version._publication_current = bool(is_current)
+            version._publication_checked_at = checked_at
+            versions.append(version)
         # Preserve the recursive CTE ordering (ascending by version).
-        order_index = {v.id: i for i, v in enumerate(versions)}
+        order_index = {doc_id: i for i, doc_id in enumerate(ids)}
         versions.sort(key=lambda v: order_index.get(v.id, 0))
-        # Filter by permission
-        accessible = [v for v in versions if self._can_access(v, principal)]
-        return accessible
+        return versions
 
     def list_chunks(self, doc_id: int, principal: Principal, limit: int = 20, offset: int = 0) -> tuple[list[KbChunkModel], int]:
         doc = self._get_doc(doc_id)
@@ -2637,7 +2714,7 @@ class KnowledgeBaseService:
 
     def _can_access(self, doc: KbDocumentModel, principal: Principal) -> bool:
         try:
-            self._require_dept_access(doc, principal, allow_admin=True, allow_view_published=True)
+            self._require_readable_document(doc, principal)
             return True
         except PermissionDenied:
             return False
@@ -2760,9 +2837,36 @@ def _as_utc(value: datetime) -> datetime:
 
 
 def _current_publication(now: datetime, *, include_expired: bool = False):
+    # Walk replacement ancestry, so withdrawing an intermediate version does
+    # not expose it or its ancestors alongside an effective later version.
+    ancestry = select(
+        KbDocumentModel.id.label("descendant_id"),
+        KbDocumentModel.replaces_doc_id.label("ancestor_id"),
+    ).where(KbDocumentModel.replaces_doc_id.is_not(None)).cte("kb_ancestry", recursive=True)
+    ancestor = aliased(KbDocumentModel)
+    ancestry = ancestry.union_all(
+        select(ancestry.c.descendant_id, ancestor.replaces_doc_id)
+        .join(ancestor, ancestor.id == ancestry.c.ancestor_id)
+        .where(ancestor.replaces_doc_id.is_not(None))
+    )
+    successor = aliased(KbDocumentModel)
+    superseded = select(1).select_from(ancestry).join(
+        successor, successor.id == ancestry.c.descendant_id
+    ).where(
+        ancestry.c.ancestor_id == KbDocumentModel.id,
+        or_(successor.status == "PUBLISHED", and_(
+            successor.status == "EXPIRED",
+            # A scheduled version expired before taking effect never displaced
+            # its predecessor. Legacy NULL dates are treated conservatively.
+            or_(successor.effective_at.is_(None), successor.expires_at.is_(None),
+                successor.expires_at >= successor.effective_at),
+        )),
+        or_(successor.effective_at.is_(None), successor.effective_at <= now),
+    ).correlate(KbDocumentModel).exists()
     criteria = [
         KbDocumentModel.status == "PUBLISHED",
         or_(KbDocumentModel.effective_at.is_(None), KbDocumentModel.effective_at <= now),
+        ~superseded,
     ]
     if not include_expired:
         criteria.append(or_(KbDocumentModel.expires_at.is_(None), KbDocumentModel.expires_at > now))

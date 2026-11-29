@@ -1,9 +1,22 @@
 from io import BytesIO
 
+import pytest
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from app.document_parser import parse_bytes
+from app.models import KbDocumentModel
+
+
+@pytest.fixture
+def pdf_session():
+    engine = create_engine("sqlite:///:memory:")
+    KbDocumentModel.__table__.create(engine)
+    with Session(engine, expire_on_commit=False) as db:
+        yield db
+    engine.dispose()
 
 
 def sample_pdf():
@@ -59,13 +72,11 @@ def test_pdf_raster_body_and_small_logo():
     assert len(result.text.split("\f")) == 6
 
 
-def test_manual_flag_requires_review_before_publish(monkeypatch):
+def test_manual_flag_requires_review_before_publish(monkeypatch, pdf_session):
     import json
     from types import SimpleNamespace
-    import pytest
     from app.authorization import Principal
     from app.errors import BusinessError, PermissionDenied
-    from app.models import KbDocumentModel
     from app.services.kb_service import KnowledgeBaseService
 
     admin = Principal("user", 1, "admin", "admin", None)
@@ -82,17 +93,9 @@ def test_manual_flag_requires_review_before_publish(monkeypatch):
         meta_json=json.dumps({"page_count": 2, "ocr_required_pages": [], "source_sha256": "original-hash"}),
     )
 
-    class FakeDb:
-        def get(self, model, ident, **kwargs):
-            return doc if ident == doc.id else None
-
-        def commit(self):
-            pass
-
-        def flush(self):
-            pass
-
-    service = KnowledgeBaseService(FakeDb())
+    pdf_session.add(doc)
+    pdf_session.commit()
+    service = KnowledgeBaseService(pdf_session)
     service.audit = SimpleNamespace(log=lambda *a, **kw: None)
     monkeypatch.setattr(service, "_parse_and_index", lambda d, p: setattr(d, "index_status", "ready"))
     with pytest.raises(PermissionDenied):
@@ -110,13 +113,11 @@ def test_manual_flag_requires_review_before_publish(monkeypatch):
         service.flag_ocr_pages(5, admin, [2])
 
 
-def test_publish_rechecks_pending_pages_after_index_transaction(monkeypatch):
+def test_publish_rechecks_pending_pages_after_index_transaction(monkeypatch, pdf_session):
     import json
     from types import SimpleNamespace
-    import pytest
     from app.authorization import Principal
     from app.errors import BusinessError, PermissionDenied
-    from app.models import KbDocumentModel
     from app.services.kb_service import KnowledgeBaseService
 
     admin = Principal("user", 1, "admin", "admin", None)
@@ -134,17 +135,9 @@ def test_publish_rechecks_pending_pages_after_index_transaction(monkeypatch):
         meta_json=json.dumps({"page_count": 1, "ocr_required_pages": []}),
     )
 
-    class FakeDb:
-        def get(self, model, ident, **kwargs):
-            return doc if ident == doc.id else None
-
-        def commit(self):
-            pass
-
-        def flush(self):
-            pass
-
-    service = KnowledgeBaseService(FakeDb())
+    pdf_session.add(doc)
+    pdf_session.commit()
+    service = KnowledgeBaseService(pdf_session)
     service.audit = SimpleNamespace(log=lambda *a, **kw: None)
     with pytest.raises(PermissionDenied):
         service.flag_ocr_pages(7, outsider, [1])
@@ -154,6 +147,7 @@ def test_publish_rechecks_pending_pages_after_index_transaction(monkeypatch):
     def concurrent_flag(d, principal):
         d.meta_json = json.dumps({"page_count": 1, "ocr_required_pages": [1]})
         d.index_status = "ready"
+        pdf_session.commit()
 
     monkeypatch.setattr(service, "_parse_and_index", concurrent_flag)
     with pytest.raises(BusinessError) as error:

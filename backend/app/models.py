@@ -145,6 +145,11 @@ class TicketModel(Base):
     creator: Mapped[Optional[UserModel]] = relationship(foreign_keys=[creator_user_id])
     assignee: Mapped[Optional[UserModel]] = relationship(foreign_keys=[assigned_user_id])
     category: Mapped[Optional[CategoryModel]] = relationship(foreign_keys=[category_id])
+    current_round: Mapped[Optional["TicketRoundModel"]] = relationship(
+        primaryjoin="and_(TicketModel.ticket_id == foreign(TicketRoundModel.ticket_id), "
+                    "TicketModel.handling_round == foreign(TicketRoundModel.number))",
+        viewonly=True, uselist=False, lazy="raise",
+    )
 
     __table_args__ = (
         Index("ix_tickets_created_at", "created_at"),
@@ -183,6 +188,8 @@ class TicketRoundModel(Base):
     number: Mapped[int] = mapped_column(Integer, primary_key=True)
     calendar_id: Mapped[Optional[int]] = mapped_column(ForeignKey("sla_calendars.id", ondelete="RESTRICT"))
     accept_calendar_id: Mapped[Optional[int]] = mapped_column(ForeignKey("sla_calendars.id", ondelete="RESTRICT"))
+    calendar: Mapped[Optional[SlaCalendarModel]] = relationship(foreign_keys=[calendar_id], lazy="raise")
+    accept_calendar: Mapped[Optional[SlaCalendarModel]] = relationship(foreign_keys=[accept_calendar_id], lazy="raise")
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     accept_due_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     initial_resolve_due_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))

@@ -581,6 +581,20 @@ class ReviewedOcrRequest(BaseModel):
     blank_pages: list[int] = Field(default_factory=list, max_length=400)
 
 
+class FlagOcrRequest(BaseModel):
+    pages: list[int] = Field(min_length=1, max_length=400)
+
+
+@router.post("/documents/{doc_id}/ocr-flag", response_model=SuccessResponse[dict])
+def flag_ocr_pages(
+    doc_id: int, payload: FlagOcrRequest,
+    principal: Principal = Depends(get_user_principal),
+    _: None = Depends(require_kb_admin_rate_limit),
+    service: KnowledgeBaseService = Depends(get_service),
+):
+    return SuccessResponse(data=_doc_detail(service.flag_ocr_pages(doc_id, principal, payload.pages)))
+
+
 @router.post("/documents/{doc_id}/ocr-review", response_model=SuccessResponse[dict])
 def review_ocr_pages(
     doc_id: int, payload: ReviewedOcrRequest,

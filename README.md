@@ -8,10 +8,10 @@ AI 提供带来源引用的政策答复、工单草稿和办件建议（全程 `
 
 | 维度 | 实测结果 | 详细证据 |
 | --- | --- | --- |
-| 数据库与迁移 | PostgreSQL 16 + `pgvector` HNSW + `pg_trgm` GIN，Alembic **`0038 (head)`**（无模型漂移） | [数据库设计](docs/database-design.md) |
-| 后端回归与静态门禁 | 隔离 PostgreSQL 上 pytest **299 项通过**，CI 的 Ruff 静态规则通过，`alembic check` 无差异 | [后端工作流与验收](docs/BACKEND_WORKFLOW.md) |
-| 前端回归 | TypeScript 类型检查通过，Vitest **135 项通过**，Chromium E2E **76 项通过**，含 `VITE_DEMO_MODE=false` 的生产入口检查 | [工作台业务回归](docs/BACKEND_WORKFLOW.md) · [测试门禁](docs/TESTING.md) |
-| 知识库与真模型评测 | 已发布向量 **67/67**；15 题真模型评测（DeepSeek + SiliconFlow）检索命中率 **90.0%**、引用正确率 **86.7%**、拒答正确率 **93.3%**；99 题离线零异常 | [RAG 评测](docs/RAG_EVALUATION.md) |
+| 数据库与迁移 | PostgreSQL 16 + `pgvector` HNSW + `pg_trgm` GIN，Alembic **`0039 (head)`**（无模型漂移） | [数据库设计](docs/database-design.md) |
+| 后端回归与静态门禁 | 隔离 PostgreSQL 上 pytest **309 项通过**。Ruff 通过，`alembic check` 无差异 | [后端工作流与验收](docs/BACKEND_WORKFLOW.md) |
+| 前端回归 | TypeScript 类型检查通过，Vitest **139 项通过**，本地 Chromium 全量 **76 项通过**。默认冒烟覆盖共同处置、治理复查和政策原文预览，全量另含生产入口与窄屏验证 | [工作台业务回归](docs/BACKEND_WORKFLOW.md) · [测试门禁](docs/TESTING.md) |
+| 知识库评测 | 本轮 20 题合成政策离线回放零执行异常；引用正确 **20/20**、平均引用精度 **0.76**、事实关键词覆盖 **6/20**，未进行人工忠实度评分。此前 15 题真模型评测和 99 题离线回放见报告 | [政策核对包](backend/evaluation/policy_review_20.md) · [历史 RAG 评测](docs/RAG_EVALUATION.md) |
 | 容量与准生产演练 | 1,200 工单 / 1,200 分块 1,200 次采样全 200（单并发 p95 **11.5–37.0 ms**）；7 服务隔离生产栈（Caddy + SeaweedFS + ClamAV）HTTPS、`/docs` 404、EICAR 422 拦截及损坏备份拦截恢复全通过 | [容量基线](docs/PERFORMANCE_BASELINE.md) · [生产演练](docs/PRODUCTION_ACCEPTANCE.md) |
 
 ## 架构与验收证据导航
@@ -42,7 +42,7 @@ AI 提供带来源引用的政策答复、工单草稿和办件建议（全程 `
 | 部门 | 按状态和时限筛选任务、协同办理、预览 PDF/图片附件、汇总结果并提交复核、打印完整公文归档单 |
 | 管理员 | 可交互驾驶舱（点击图表下钻工单、AI 辅助效能摘要）、管理账号和知识库、审计操作并导出 CSV |
 
-工单主流程为 **市民建单 → 坐席受理与派发 → 部门办理 → 坐席复核 → 市民评价**。站内通知基于 PostgreSQL `LISTEN/NOTIFY` + SSE 实时推送（支持一键全部已读与断线轮询保护），工单详情支持全轮次公文打印。演示数据包含近 14 天的 18 条全生命周期工单及 3 份可预览 PDF/PNG 附件。
+工单主流程为 **市民建单 → 坐席受理与派发 → 部门办理 → 坐席复核 → 市民评价**。站内通知基于 PostgreSQL `LISTEN/NOTIFY` + SSE 实时推送（支持一键全部已读与断线轮询保护），工单详情支持全轮次公文打印。演示数据包含18 条基础工单、两位居民参与的柳溪巷积水专项案例及 3 份可预览 PDF/PNG 附件。
 
 ## 快速开始
 
@@ -75,7 +75,7 @@ notepad .env
 ## 技术栈与部署
 
 - **前端**使用 React 18、TypeScript、Ant Design 6 与按需注册的 ECharts/PDF.js，Nginx 提供页面、安全响应头与 SSE 无缓冲反代。
-- **后端**使用 FastAPI 处理工单、权限、受控反代真实 IP 限流与 AI 对话。PostgreSQL 16 保存业务记录与知识索引，`pgvector` 和 `pg_trgm` 支持混合检索，Alembic 管理数据库迁移（当前 `0038`）。
+- **后端**使用 FastAPI 处理工单、权限、受控反代真实 IP 限流与 AI 对话。PostgreSQL 16 保存业务记录与知识索引，`pgvector` 和 `pg_trgm` 支持混合检索，Alembic 管理数据库迁移（当前 `0039`）。
 - **异步处理**由 Worker 跟踪办理时限并投递通知。前端通过 PostgreSQL `LISTEN/NOTIFY` 驱动的 SSE 接收实时通知与 AI 增量答复。
 - **对象存储与安全**方面，演示环境使用固定摘要的 GHCR MinIO 镜像；生产配置使用 Caddy（自动 HTTPS + HSTS + SSE `flush_interval -1` + `/docs`/`/metrics` 404 拦截）、SeaweedFS 和 ClamAV，强制关闭演示入口和 API 文档。
 

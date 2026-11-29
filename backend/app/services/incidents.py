@@ -140,19 +140,29 @@ class IncidentService:
         self.db.commit()
         return record.response
 
-    @staticmethod
-    def _summary(incident):
+    def authorized_recurrence_ids(self, incident_ids):
+        """Check all referenced parents in one query using the normal incident scope."""
+        ids = {value for value in incident_ids if value}
+        if not ids or self.principal.role in COORDINATORS:
+            return ids
+        return set(self.db.scalars(self._scope(select(IncidentModel.id).where(IncidentModel.id.in_(ids)))))
+
+    def _summary(self, incident, allowed=None):
+        if allowed is None:
+            allowed = self.authorized_recurrence_ids([incident.recurrence_of_id])
         return {"id": incident.id, "title": incident.title, "location": incident.location,
                 "category_id": incident.category_id, "occurred_at": incident.occurred_at.isoformat(),
                 "status": incident.status, "round_number": incident.round_number,
-                "version": incident.version, "recurrence_of_id": incident.recurrence_of_id}
+                "version": incident.version, "recurrence_of_id": (incident.recurrence_of_id
+                    if incident.recurrence_of_id in allowed else None)}
 
     def list(self, page, size):
         items = self._scope(select(IncidentModel))
         total = self.db.scalar(select(func.count()).select_from(items.subquery()))
-        rows = self.db.scalars(items.order_by(IncidentModel.occurred_at.desc(), IncidentModel.id)
-                               .offset((page - 1) * size).limit(size))
-        return {"items": [self._summary(row) for row in rows], "total": total, "page": page, "page_size": size}
+        rows = list(self.db.scalars(items.order_by(IncidentModel.occurred_at.desc(), IncidentModel.id)
+                                    .offset((page - 1) * size).limit(size)))
+        allowed = self.authorized_recurrence_ids(row.recurrence_of_id for row in rows)
+        return {"items": [self._summary(row, allowed) for row in rows], "total": total, "page": page, "page_size": size}
 
     def detail(self, incident_id):
         incident = self.db.scalar(self._scope(select(IncidentModel).where(IncidentModel.id == incident_id)))

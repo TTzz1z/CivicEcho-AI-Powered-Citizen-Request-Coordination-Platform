@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import {
-  App, Button, Card, Col, Descriptions, Drawer, Dropdown,
-  Form, Grid, Input, Modal, Row, Select, Space, Table, Tabs, Tag,
+  App, Button, Card, Checkbox, Col, Descriptions, Drawer, Dropdown,
+  Form, Grid, Input, InputNumber, Modal, Row, Select, Space, Table, Tabs, Tag,
   Typography, Upload,
   type MenuProps,
   type TableProps,
@@ -13,9 +13,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../auth/AuthContext'
 import { ApiError } from '../api/client'
 import {
-  createKbDocument, directPublishKbDocument, expireKbDocument, getKbDocument,
+  createKbDocument, directPublishKbDocument, downloadKbDocument, expireKbDocument, flagKbOcrPages, getKbDocument,
   listKbChunks, listKbDocumentVersions, listKbDocuments, listKbFeedback,
-  reindexKbDocument, submitKbForReview, updateKbDocument, uploadKbDocument,
+  reindexKbDocument, reviewKbOcrPage, submitKbForReview, updateKbDocument, uploadKbDocument,
   withdrawKbDocument,
 } from '../api/kb'
 import { listDepartments } from '../api/admin'
@@ -354,9 +354,11 @@ function DocumentsTab() {
 }
 
 function DocumentDetailDrawer({ docId, onClose }: { docId: number; onClose: () => void }) {
+  const { message } = App.useApp()
   const [editOpen, setEditOpen] = useState(false)
   const [versionsOpen, setVersionsOpen] = useState(false)
   const [chunksOpen, setChunksOpen] = useState(false)
+  const [ocrOpen, setOcrOpen] = useState(false)
 
   const detail = useQuery({
     queryKey: ['kb', 'document', docId],
@@ -373,11 +375,14 @@ function DocumentDetailDrawer({ docId, onClose }: { docId: number; onClose: () =
         <Space wrap style={{ width: '100%', justifyContent: 'flex-end' }}>
           <Button onClick={() => setVersionsOpen(true)}>版本历史</Button>
           <Button onClick={() => setChunksOpen(true)}>切片预览</Button>
-          <Button icon={<DownloadOutlined />} href={`/api/v1/kb/documents/${docId}/download`} target="_blank">
-            下载源文件
-          </Button>
+          <Button icon={<DownloadOutlined />} disabled={!detail.data?.has_file} onClick={() => {
+            if (detail.data) void downloadKbDocument(docId, detail.data.version).catch(e => message.error(e instanceof Error ? e.message : '下载失败'))
+          }}>下载源文件</Button>
           {detail.data && (detail.data.status === 'DRAFT' || detail.data.status === 'REJECTED') && (
             <Button type="primary" icon={<EditOutlined />} onClick={() => setEditOpen(true)}>编辑元数据</Button>
+          )}
+          {detail.data?.file_type === 'pdf' && ['DRAFT', 'REJECTED'].includes(detail.data.status) && (
+            <Button onClick={() => setOcrOpen(true)}>核对 PDF 页面</Button>
           )}
           <Button onClick={onClose}>关闭</Button>
         </Space>
@@ -432,6 +437,7 @@ function DocumentDetailDrawer({ docId, onClose }: { docId: number; onClose: () =
         </Descriptions>
       ) : null}
 
+      {ocrOpen && detail.data && <OcrReviewModal doc={detail.data} onClose={() => setOcrOpen(false)} />}
       {editOpen && detail.data && (
         <EditMetadataModal doc={detail.data} onClose={() => setEditOpen(false)} />
       )}
@@ -439,6 +445,58 @@ function DocumentDetailDrawer({ docId, onClose }: { docId: number; onClose: () =
       {chunksOpen && <ChunksModal docId={docId} onClose={() => setChunksOpen(false)} />}
     </Drawer>
   )
+}
+
+function OcrReviewModal({ doc, onClose }: { doc: Awaited<ReturnType<typeof getKbDocument>>; onClose: () => void }) {
+  const fieldId = useId()
+  const { message } = App.useApp()
+  const qc = useQueryClient()
+  const [page, setPage] = useState<number | null>(null)
+  const [body, setBody] = useState('')
+  const [blank, setBlank] = useState(false)
+  const pending = Array.isArray(doc.meta.ocr_required_pages) ? doc.meta.ocr_required_pages as number[] : []
+  const pageCount = typeof doc.meta.page_count === 'number' ? doc.meta.page_count : 0
+  const mark = useMutation({
+    mutationFn: (number: number) => flagKbOcrPages(doc.id, [number]),
+    onSuccess: () => { message.success('已标记待核对页面'); void qc.invalidateQueries({ queryKey: ['kb', 'document', doc.id] }) },
+    onError: e => message.error(e instanceof ApiError ? e.message : '标记失败'),
+  })
+  const review = useMutation({
+    mutationFn: (number: number) => reviewKbOcrPage(doc.id, number, body, blank),
+    onSuccess: () => { message.success('页面已核对'); void qc.invalidateQueries({ queryKey: ['kb', 'document', doc.id] }); void qc.invalidateQueries({ queryKey: ['kb', 'documents'] }); setBody(''); setBlank(false) },
+    onError: e => message.error(e instanceof ApiError ? e.message : '核对失败'),
+  })
+  const validPage = page !== null && Number.isInteger(page) && page >= 1 && page <= pageCount
+  return <Modal open title="核对 PDF 页面" onCancel={onClose} footer={<Button onClick={onClose}>关闭</Button>}>
+    <p>请下载源文件逐页核对。待核对页：{pending.length ? pending.join('、') : '无'}；共 {pageCount} 页。</p>
+    <Button icon={<DownloadOutlined />} disabled={!doc.has_file} onClick={() => {
+      void downloadKbDocument(doc.id, doc.version).catch(e => message.error(e instanceof Error ? e.message : '下载失败'))
+    }}>下载源文件</Button>
+    <Form layout="vertical" onFinish={() => {
+      if (!validPage) { message.error('请输入有效页码'); return }
+      if (!pending.includes(page)) { mark.mutate(page); return }
+      if (!blank && !body.trim()) { message.error('请输入该页完整正文，或确认空白页'); return }
+      review.mutate(page)
+    }}>
+      <Form.Item label="页码" htmlFor={fieldId + '-page'} required>
+        <InputNumber id={fieldId + '-page'} min={1} max={pageCount} precision={0}
+          disabled={mark.isPending || review.isPending} value={page} onChange={number => {
+            setPage(number)
+            setBody('')
+            setBlank(false)
+          }} />
+      </Form.Item>
+      {validPage && pending.includes(page) && <>
+        <Form.Item label="该页完整正文" htmlFor={fieldId + '-body'} extra="将替换该页原有提取文本，请包含页眉和正文。请先保存再切换页码。">
+          <TextArea id={fieldId + '-body'} rows={6} value={body} disabled={blank || review.isPending} onChange={e => setBody(e.target.value)} />
+        </Form.Item>
+        <Form.Item><Checkbox checked={blank} onChange={e => setBlank(e.target.checked)}>确认此页为空白页</Checkbox></Form.Item>
+      </>}
+      <Button htmlType="submit" type="primary" loading={mark.isPending || review.isPending}>
+        {validPage && pending.includes(page) ? '保存核对结果' : '标记为待核对'}
+      </Button>
+    </Form>
+  </Modal>
 }
 
 function EditMetadataModal({ doc, onClose }: { doc: ReturnType<typeof getKbDocument> extends Promise<infer T> ? T : never; onClose: () => void }) {

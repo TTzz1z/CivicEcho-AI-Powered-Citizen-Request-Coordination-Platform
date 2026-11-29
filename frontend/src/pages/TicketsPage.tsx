@@ -17,7 +17,7 @@ import { useAuth } from '../auth/AuthContext'
 import type { Priority, Ticket, TicketBatchAssignResult, TicketFilters, TicketStatus } from '../types'
 const {RangePicker}=DatePicker
 const priorityOptions=[{value:'normal',label:'普通'},{value:'expedited',label:'加急'},{value:'urgent',label:'紧急'},{value:'major',label:'重大事件'}]
-const slaOptions=[{value:'due_soon',label:'即将超时'},{value:'overdue',label:'已超时'},{value:'paused',label:'计时暂停'},{value:'on_track',label:'时限正常'}]
+const slaOptions=[{value:'due_soon',label:'即将超时'},{value:'overdue',label:'已超时'},{value:'paused',label:'计时暂停'},{value:'on_track',label:'时限正常'},{value:'completed_late',label:'超时办结'},{value:'not_applicable',label:'不适用'}]
 
 export function TicketsPage(){
   const {user}=useAuth();const {message}=App.useApp();const qc=useQueryClient();const [params,setParams]=useSearchParams();const categories=useQuery({queryKey:['categories'],queryFn:listCategories})

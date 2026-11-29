@@ -37,6 +37,7 @@ from .models import (
     WorkOrderModel,
 )
 from .security import hash_password
+from .rain_showcase import seed_rain_case
 
 logger = logging.getLogger(__name__)
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
@@ -1108,6 +1109,11 @@ def seed(profile: str | None = None) -> dict[str, int]:
         if profile in {"demo", "development"}:
             lifecycle_counts = _seed_demo_lifecycle(db, users, department_ids)
             counts.update(lifecycle_counts)
+            seed_rain_case(db, password_hash)
+            counts["tickets"] += 2
+            counts["users"] += 1
+            counts["appeals"] += 1
+            counts.update(incidents=2, initiatives=1, initiative_reviews=2)
 
         # KB is required for e2e smoke S4 (policy RAG citations). Skip demo ticket above for e2e isolation.
         if profile in {"demo", "development", "e2e"}:
@@ -3430,5 +3436,16 @@ def _seed_kb_eval_cases(db, kb_doc_ids_by_key: dict[str, int]) -> int:
 
 
 if __name__ == "__main__":
-    result = seed()
-    print("Seed 完成：" + "，".join(f"{key}={value}" for key, value in result.items()))
+    import argparse
+
+    parser = argparse.ArgumentParser(description="初始化本地演示数据")
+    parser.add_argument("--rain-only", action="store_true", help="只补入柳溪巷积水案例")
+    if parser.parse_args().rain_only:
+        if get_settings().app_env.strip().lower() not in {"development", "demo", "local", "test"}:
+            raise SystemExit("积水演示案例仅用于本地演示环境")
+        with SessionLocal.begin() as db:
+            seed_rain_case(db, hash_password(_password()))
+        print("柳溪巷积水案例已就绪")
+    else:
+        result = seed()
+        print("Seed 完成：" + "，".join(f"{key}={value}" for key, value in result.items()))

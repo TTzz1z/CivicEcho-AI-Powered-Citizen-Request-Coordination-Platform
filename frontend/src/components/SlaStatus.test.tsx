@@ -4,6 +4,14 @@ import { renderApp } from '../test/render'
 import { SlaStatus } from './SlaStatus'
 
 describe('SlaStatus',()=>{
+  it('shows a completed late result distinctly from an active overdue ticket',()=>{
+    renderApp(<SlaStatus state="completed_late" remainingSeconds={-300}/>)
+    expect(screen.getByLabelText('SLA 超时办结 · 超出 5 分钟')).toBeInTheDocument()
+  })
+  it('shows rejected tickets as not applicable',()=>{
+    renderApp(<SlaStatus state="not_applicable"/>)
+    expect(screen.getByLabelText('SLA 不适用')).toBeInTheDocument()
+  })
   it('shows an overdue duration in unbroken status and duration spans',()=>{
     const { container } = renderApp(<SlaStatus state="overdue" remainingSeconds={-3660}/>)
     expect(screen.getByLabelText('SLA 已超时 · 超出 1 小时 1 分钟')).toHaveTextContent('超出 1 小时 1 分钟')

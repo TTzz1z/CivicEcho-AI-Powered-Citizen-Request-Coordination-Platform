@@ -142,6 +142,7 @@ export function DashboardPage() {
           </article>
         })}
       </section>
+      {data.sla_history && <p>历史超时办结：{data.sla_history.completed_late} 件工单（按工单去重，含重新办理的工单）</p>}
       <section className="ops-ai-strip surface" aria-label="AI 辅助效能概况">
         <div className="ops-ai-strip-head">
           <Space size={8} wrap>

@@ -99,10 +99,7 @@ class InMemoryTicketRepository(TicketRepository):
         if query.sla_state:
             now = datetime.now(timezone.utc)
             hours = get_settings().worker_due_soon_hours
-            items = [item for item in items if (
-                ticket_sla(item, now, hours)[2] if query.sla_state == "completed_late"
-                else ticket_sla(item, now, hours)[1] == query.sla_state
-            )]
+            items = [item for item in items if ticket_sla(item, now, hours)[1] == query.sla_state]
         return items
 
     def list(self, query: TicketQuery, principal: Principal) -> PageResult:

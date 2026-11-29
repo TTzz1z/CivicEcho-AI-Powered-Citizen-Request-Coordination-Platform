@@ -7,6 +7,16 @@ export interface InitiativeStats {
   recurrences: number
   reports: number
 }
+export interface InitiativeRound {
+  number: number
+  implemented_at: string
+  measures: string
+  conclusion: string | null
+  reviewed_at: string | null
+  snapshot_available: boolean
+  baseline?: InitiativeStats
+  follow_up?: InitiativeStats
+}
 export interface Initiative {
   id: string
   title: string
@@ -29,6 +39,10 @@ export interface Initiative {
     metric_version: string
   } | null
   metric_version: string
+  rounds?: InitiativeRound[]
+  legacy_history?: boolean
+  legacy_review?: { conclusion: string | null; snapshot: { baseline: InitiativeStats; follow_up: InitiativeStats; observed_at: string } | null }
+  aggregate_policy?: 'all_matching_incidents' | 'authorized_department_incidents'
   baseline?: InitiativeStats
   follow_up?: InitiativeStats | null
 }
@@ -37,6 +51,7 @@ export interface InitiativeIncident {
   title: string
   occurred_at: string
   recurrence_of_id: string | null
+  is_recurrence?: boolean
 }
 export interface Page<T> {
   items: T[]
@@ -62,10 +77,10 @@ export async function listInitiatives(page = 1) {
 export async function getInitiative(id: string) {
   return (await api.get<ApiSuccess<Initiative>>(`/initiatives/${id}`)).data.data
 }
-export async function getInitiativeIncidents(id: string, window: InitiativeWindow, page = 1) {
+export async function getInitiativeIncidents(id: string, window: InitiativeWindow, page = 1, roundNumber?: number) {
   return (
     await api.get<ApiSuccess<Page<InitiativeIncident>>>(`/initiatives/${id}/incidents`, {
-      params: { window, page, page_size: 10 },
+      params: { window, page, page_size: 10, round_number: roundNumber },
     })
   ).data.data
 }

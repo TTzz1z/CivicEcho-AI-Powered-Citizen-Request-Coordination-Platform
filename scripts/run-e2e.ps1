@@ -39,7 +39,7 @@ try {
   Push-Location "$PSScriptRoot\..\frontend"
   try {
     if ($Suite -eq 'smoke') {
-      & ./node_modules/.bin/playwright.cmd test e2e/smoke.spec.ts e2e/boundary-regression.spec.ts --project=chromium
+      & ./node_modules/.bin/playwright.cmd test e2e/smoke.spec.ts e2e/boundary-regression.spec.ts e2e/backend-workflows.spec.ts --project=chromium
     } else {
       & ./node_modules/.bin/playwright.cmd test --project=chromium
     }

@@ -103,6 +103,70 @@ def _parse_document(data: bytes, filename: str, mime_type: str) -> ParsedDocumen
     )
 
 
+def _has_large_raster(page, reader) -> bool:
+    """Find raster images occupying a substantial page area, including form XObjects.
+
+    A large image can contain unrecognized body text even when a header or an
+    incomplete OCR layer is searchable. Small logos do not trigger this signal.
+    The worker timeout and the operation/depth budgets bound hostile PDFs.
+    """
+    from pypdf.generic import ContentStream
+
+    box = page.mediabox
+    page_area = abs(float(box.width) * float(box.height))
+    if page_area <= 0:
+        return False
+    remaining = [100_000]
+
+    def multiply(a, b):
+        return (a[0]*b[0]+a[1]*b[2], a[0]*b[1]+a[1]*b[3],
+                a[2]*b[0]+a[3]*b[2], a[2]*b[1]+a[3]*b[3],
+                a[4]*b[0]+a[5]*b[2]+b[4], a[4]*b[1]+a[5]*b[3]+b[5])
+
+    def scan(stream, resources, matrix, depth):
+        if depth > 8:
+            return True  # uncertain content must be reviewed
+        stack = []
+        for operands, operator in ContentStream(stream, reader).operations:
+            remaining[0] -= 1
+            if remaining[0] < 0:
+                return True
+            if operator == b'q':
+                stack.append(matrix)
+            elif operator == b'Q' and stack:
+                matrix = stack.pop()
+            elif operator == b'cm' and len(operands) == 6:
+                matrix = multiply(tuple(float(v) for v in operands), matrix)
+            elif operator in (b'Do', b'INLINE IMAGE'):
+                if operator == b'INLINE IMAGE':
+                    subtype, obj = '/Image', None
+                else:
+                    xobjects = resources.get('/XObject', {}).get_object()
+                    obj = xobjects.get(operands[0])
+                    if obj is None:
+                        continue
+                    obj = obj.get_object()
+                    subtype = obj.get('/Subtype')
+                if subtype == '/Image':
+                    area = abs(matrix[0]*matrix[3] - matrix[1]*matrix[2])
+                    if area / page_area >= 0.15:
+                        return True
+                elif subtype == '/Form':
+                    form_matrix = tuple(float(v) for v in obj.get('/Matrix', [1, 0, 0, 1, 0, 0]))
+                    if scan(obj, obj.get('/Resources', resources).get_object(), multiply(form_matrix, matrix), depth + 1):
+                        return True
+        return False
+
+    contents = page.get_contents()
+    if contents is None:
+        return False
+    try:
+        return scan(contents, page.get('/Resources', {}).get_object(), (1, 0, 0, 1, 0, 0), 0)
+    except Exception:
+        logger.warning("PDF image inspection failed; page requires review", exc_info=True)
+        return True
+
+
 def _parse_pdf(data: bytes) -> ParsedDocument:
     try:
         from pypdf import PdfReader
@@ -131,13 +195,13 @@ def _parse_pdf(data: bytes) -> ParsedDocument:
             pages_text.append(txt)
             # Heuristic: a page with very few extractable chars likely is scanned
             stripped = re.sub(r"\s+", "", txt)
-            if len(stripped) < 20:
+            if len(stripped) < 20 or _has_large_raster(page, reader):
                 ocr_pages.append(number)
         text = "\f".join(page.strip() for page in pages_text)
         if ocr_pages:
             ocr_status = "required"
             ocr_quality = round(1.0 - len(ocr_pages) / page_count, 3)
-            notes = [f"检测到 {len(ocr_pages)}/{page_count} 页缺少足够文本，待复核或补录"]
+            notes = [f"检测到 {len(ocr_pages)}/{page_count} 页缺少足够文本或包含大幅图像，待复核或补录"]
         else:
             ocr_status = "none"
             ocr_quality = None

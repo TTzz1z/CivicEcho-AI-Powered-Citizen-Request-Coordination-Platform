@@ -11,16 +11,16 @@ from sqlalchemy.orm import Session
 from ..authorization import AuthorizationPolicy, Principal
 from ..database import get_db
 from ..errors import BusinessError, PermissionDenied, VersionConflict
-from ..models import CategoryModel, DepartmentModel, IncidentLinkModel, IncidentModel, InitiativeIncidentModel, InitiativeModel, UserModel
+from ..models import CategoryModel, DepartmentModel, IncidentModel, InitiativeIncidentModel, InitiativeModel, InitiativeRoundModel, InitiativeLegacyReviewModel, UserModel
 from ..repositories.identity import AuditRepository
 from ..schemas import SuccessResponse
-from ..services.incidents import place_key
+from ..services.incidents import IncidentService, place_key
+from ..services.initiative_statistics import MEASURE_VERSION, capture_windows, window_statistics
 from .dependencies import get_user_principal
 from .incidents import Reason, VersionedAction
 
 
 router = APIRouter(prefix="/api/v1/initiatives", tags=["initiatives"])
-MEASURE_VERSION = "incident-occurrence-v1"
 
 
 class InitiativeCreate(BaseModel):
@@ -68,13 +68,13 @@ def _find(db, initiative_id, principal, *, version=None, owner=False):
     return row
 
 
-def _view(row):
+def _view(row, principal=None):
     return {
         "id": row.id, "title": row.title, "category_id": row.category_id, "place_key": row.place_key,
         "department_id": row.department_id, "owner_user_id": row.owner_user_id,
         "status": row.status, "version": row.version, "baseline_start": row.baseline_start,
         "baseline_end": row.baseline_end, "implemented_at": row.implemented_at, "review_due_at": row.review_due_at,
-        "measures": row.measures, "conclusion": row.conclusion, "review_snapshot": row.review_snapshot,
+        "measures": row.measures, "conclusion": row.conclusion, "review_snapshot": row.review_snapshot if not principal or principal.role == "admin" else None,
         "metric_version": MEASURE_VERSION,
     }
 
@@ -83,7 +83,7 @@ def _commit(db, principal, row, action, **details):
     AuditRepository(db).log(principal, action, resource_type="initiative", resource_id=row.id,
                             details=details, commit=False)
     db.commit()
-    return SuccessResponse(data=_view(row))
+    return SuccessResponse(data=_view(row, principal))
 
 
 def _window(row, which):
@@ -102,18 +102,32 @@ def _window_query(row, window):
     )
 
 
-def _stat(db, row, window, observed_at):
-    matched = _window_query(row, window).where(IncidentModel.created_at <= observed_at).subquery()
-    total, recurrences = db.execute(select(
-        func.count(), func.count().filter(matched.c.recurrence_of_id.is_not(None)),
-    ).select_from(matched)).one()
-    # Reproduce review-time link membership even after later corrections.
-    reports = db.scalar(select(func.count(func.distinct(IncidentLinkModel.ticket_id)))
-                         .join(matched, matched.c.id == IncidentLinkModel.incident_id)
-                         .where(IncidentLinkModel.linked_at <= observed_at,
-                                (IncidentLinkModel.unlinked_at.is_(None) | (IncidentLinkModel.unlinked_at > observed_at))))
-    return {"start": window[0].isoformat(), "end": window[1].isoformat(),
-            "incidents": total, "recurrences": recurrences, "reports": reports}
+
+
+def _visible_members(db, principal, members):
+    if principal.role == "admin":
+        return members
+    ids = [item["id"] for item in members if principal.department_id in item["departments"]]
+    if not ids:
+        return []
+    allowed = set(db.scalars(IncidentService(db, principal)._scope(select(IncidentModel.id).where(IncidentModel.id.in_(ids)))))
+    return [item for item in members if item["id"] in allowed and item["id"] in ids]
+
+
+
+
+def _scoped_snapshot(db, principal, snapshot):
+    return {name: window_statistics(snapshot[name], _visible_members(db, principal, snapshot[name]["members"]))
+            for name in ("baseline", "follow_up")}
+
+
+def _round_view(db, principal, round):
+    result = {"number": round.number, "implemented_at": round.implemented_at, "measures": round.measures,
+              "conclusion": round.conclusion, "reviewed_at": round.reviewed_at,
+              "snapshot_available": bool(round.snapshot)}
+    if round.snapshot:
+        result.update(_scoped_snapshot(db, principal, round.snapshot))
+    return result
 
 
 @router.get("")
@@ -128,7 +142,7 @@ def list_initiatives(
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(InitiativeModel.created_at.desc(), InitiativeModel.id)
                      .offset((page - 1) * page_size).limit(page_size))
-    return SuccessResponse(data={"items": [_view(row) for row in rows], "page": page, "page_size": page_size, "total": total})
+    return SuccessResponse(data={"items": [_view(row, principal) for row in rows], "page": page, "page_size": page_size, "total": total})
 
 
 @router.post("", status_code=201)
@@ -154,41 +168,88 @@ def create_initiative(payload: InitiativeCreate, db: Session = Depends(get_db),
 def get_initiative(initiative_id: str, db: Session = Depends(get_db),
                    principal: Principal = Depends(get_user_principal)):
     row = _find(db, initiative_id, principal)
-    data = _view(row)
-    if row.status == "closed" and row.review_snapshot:
-        data.update(baseline=row.review_snapshot["baseline"], follow_up=row.review_snapshot["follow_up"])
-        return SuccessResponse(data=data)
-    now = datetime.now(timezone.utc)
-    data["baseline"] = _stat(db, row, _window(row, "baseline"), now)
-    follow_up = _window(row, "follow_up")
-    data["follow_up"] = _stat(db, row, follow_up, now) if follow_up else None
+    data = _view(row, principal)
+    rounds = list(db.scalars(select(InitiativeRoundModel).where(InitiativeRoundModel.initiative_id == row.id)
+                             .order_by(InitiativeRoundModel.number)))
+    data["rounds"] = [_round_view(db, principal, item) for item in rounds]
+    data["aggregate_policy"] = "all_matching_incidents" if principal.role == "admin" else "authorized_department_incidents"
+    legacy = db.get(InitiativeLegacyReviewModel, row.id)
+    data["legacy_history"] = bool(legacy or (row.review_snapshot and not rounds))
+    if legacy:
+        data["legacy_review"] = {"conclusion": legacy.conclusion,
+                                 "snapshot": legacy.snapshot if principal.role == "admin" else None}
+    if rounds and rounds[-1].snapshot and row.status == "closed":
+        data.update(_scoped_snapshot(db, principal, rounds[-1].snapshot))
+        data["review_snapshot"] = {**_scoped_snapshot(db, principal, rounds[-1].snapshot),
+            "observed_at": rounds[-1].reviewed_at.isoformat(), "metric_version": MEASURE_VERSION}
+    elif row.status == "closed" and row.review_snapshot:
+        # Old aggregate totals are known, but old membership was never saved.
+        if principal.role == "admin":
+            data.update(baseline=row.review_snapshot["baseline"], follow_up=row.review_snapshot["follow_up"])
+        else:
+            data.update(baseline=None, follow_up=None)
+    else:
+        now = datetime.now(timezone.utc)
+        windows = {"baseline": _window(row, "baseline")}
+        follow_up = _window(row, "follow_up")
+        if follow_up:
+            windows["follow_up"] = follow_up
+        captured = capture_windows(db, row, windows, now)
+        for name, window in captured.items():
+            if name == "linked":
+                continue
+            data[name] = window_statistics(window, _visible_members(db, principal, window["members"]))
+        data.setdefault("follow_up", None)
     return SuccessResponse(data=data)
 
 
 @router.get("/{initiative_id}/incidents")
 def incidents(
     initiative_id: str, window: Literal["baseline", "follow_up", "linked"],
+    round_number: int | None = Query(None, ge=1),
     page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db), principal: Principal = Depends(get_user_principal),
 ):
     row = _find(db, initiative_id, principal)
-    if window == "linked":
-        query = select(IncidentModel).join(InitiativeIncidentModel).where(
-            InitiativeIncidentModel.initiative_id == row.id,
-        )
+    selected_round = None
+    if round_number is not None:
+        selected_round = db.get(InitiativeRoundModel, (row.id, round_number))
+        if not selected_round:
+            raise BusinessError("INITIATIVE_ROUND_NOT_FOUND", "专项轮次不存在", 404)
+    elif row.status == "closed":
+        selected_round = db.scalar(select(InitiativeRoundModel).where(InitiativeRoundModel.initiative_id == row.id)
+                                   .order_by(InitiativeRoundModel.number.desc()).limit(1))
+    if selected_round and selected_round.snapshot:
+        members = _visible_members(db, principal, selected_round.snapshot[window]["members"])
+        members.sort(key=lambda item: (item["occurred_at"], item["id"]), reverse=True)
+        total = len(members)
+        items = members[(page - 1) * page_size:page * page_size]
+    elif window != "linked" and row.status == "closed" and not selected_round:
+        raise BusinessError("LEGACY_SNAPSHOT_MEMBERS_UNAVAILABLE", "历史复查未保存事件明细", 409)
     else:
-        bounds = _window(row, window)
-        if not bounds:
-            raise BusinessError("OBSERVATION_NOT_STARTED", "专项措施尚未实施", 409)
-        query = _window_query(row, bounds)
-        if row.review_snapshot and row.status == "closed":
-            query = query.where(IncidentModel.created_at <= datetime.fromisoformat(row.review_snapshot["observed_at"]))
-    total = db.scalar(select(func.count()).select_from(query.subquery()))
-    rows = db.scalars(query.order_by(IncidentModel.occurred_at.desc(), IncidentModel.id)
-                     .offset((page - 1) * page_size).limit(page_size))
-    return SuccessResponse(data={"items": [{"id": item.id, "title": item.title, "occurred_at": item.occurred_at,
-                                           "recurrence_of_id": item.recurrence_of_id} for item in rows],
-                                 "page": page, "page_size": page_size, "total": total})
+        if window == "linked":
+            query = select(IncidentModel).join(InitiativeIncidentModel).where(InitiativeIncidentModel.initiative_id == row.id)
+        else:
+            if selected_round:
+                bounds = ((row.baseline_start, row.baseline_end) if window == "baseline" else
+                          (selected_round.implemented_at, selected_round.implemented_at + row.baseline_end - row.baseline_start))
+            else:
+                bounds = _window(row, window)
+            if not bounds:
+                raise BusinessError("OBSERVATION_NOT_STARTED", "专项措施尚未实施", 409)
+            query = _window_query(row, bounds)
+        query = IncidentService(db, principal)._scope(query)
+        total = db.scalar(select(func.count()).select_from(query.subquery()))
+        rows = db.scalars(query.order_by(IncidentModel.occurred_at.desc(), IncidentModel.id)
+                          .offset((page - 1) * page_size).limit(page_size))
+        items = [{"id": item.id, "title": item.title, "occurred_at": item.occurred_at,
+                  "recurrence_of_id": item.recurrence_of_id} for item in rows]
+    targets = [item["recurrence_of_id"] for item in items if item["recurrence_of_id"]]
+    allowed = IncidentService(db, principal).authorized_recurrence_ids(targets)
+    result = [{"id": item["id"], "title": item["title"], "occurred_at": item["occurred_at"],
+               "recurrence_of_id": item["recurrence_of_id"] if item["recurrence_of_id"] in allowed else None,
+               "is_recurrence": bool(item["recurrence_of_id"])} for item in items]
+    return SuccessResponse(data={"items": result, "page": page, "page_size": page_size, "total": total})
 
 
 @router.post("/{initiative_id}/link")
@@ -226,6 +287,8 @@ def implement_measure(initiative_id: str, payload: Measure, db: Session = Depend
     if row.status != "active":
         raise BusinessError("INVALID_INITIATIVE_STATE", "专项当前不可提交措施", 409)
     row.implemented_at = datetime.now(timezone.utc)
+    number = (db.scalar(select(func.max(InitiativeRoundModel.number)).where(InitiativeRoundModel.initiative_id == row.id)) or 0) + 1
+    db.add(InitiativeRoundModel(initiative_id=row.id, number=number, implemented_at=row.implemented_at, measures=payload.measures))
     row.review_due_at = max(row.review_due_at, _window(row, "follow_up")[1])
     row.measures = payload.measures
     row.status = "awaiting_review"
@@ -241,12 +304,26 @@ def review(initiative_id: str, payload: Review, db: Session = Depends(get_db),
     now = datetime.now(timezone.utc)
     if row.status != "awaiting_review" or row.review_due_at > now:
         raise BusinessError("OBSERVATION_INCOMPLETE", "复查期尚未结束", 409)
-    snapshot = {"baseline": _stat(db, row, _window(row, "baseline"), now),
-                "follow_up": _stat(db, row, _window(row, "follow_up"), now),
-                "observed_at": now.isoformat(), "metric_version": MEASURE_VERSION}
+    round = db.scalar(select(InitiativeRoundModel).where(InitiativeRoundModel.initiative_id == row.id)
+                      .order_by(InitiativeRoundModel.number.desc()).limit(1))
+    # Legacy in-progress initiatives have one known current measure, not invented older rounds.
+    if round is None:
+        round = InitiativeRoundModel(initiative_id=row.id, number=1, implemented_at=row.implemented_at,
+                                     measures=row.measures or "")
+        db.add(round)
+    frozen = capture_windows(db, row, {"baseline": _window(row, "baseline"), "follow_up": _window(row, "follow_up")}, now)
+    round.snapshot = frozen
+    round.conclusion = payload.conclusion
+    round.reviewed_at = now
+    snapshot = {name: window_statistics(frozen[name], frozen[name]["members"]) for name in ("baseline", "follow_up")}
+    snapshot.update(observed_at=now.isoformat(), metric_version=MEASURE_VERSION,
+                    aggregate_policy="all_matching_incidents")
     row.review_snapshot = snapshot
     row.conclusion = payload.conclusion
     row.status = "active" if payload.continue_work else "closed"
+    if payload.continue_work:
+        row.implemented_at = None
+        row.measures = None
     row.version += 1
     return _commit(db, principal, row, "review_initiative", reason=payload.remark,
                    conclusion=payload.conclusion, snapshot=snapshot)

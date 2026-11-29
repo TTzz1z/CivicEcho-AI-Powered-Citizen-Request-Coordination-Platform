@@ -961,3 +961,23 @@ class AiUsageBudgetModel(Base):
     __table_args__ = (
         Index("ix_ai_usage_budgets_role", "role"),
     )
+
+
+class InitiativeRoundModel(Base):
+    __tablename__ = "initiative_rounds"
+
+    initiative_id: Mapped[str] = mapped_column(ForeignKey("initiatives.id", ondelete="CASCADE"), primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    implemented_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    measures: Mapped[str] = mapped_column(Text)
+    conclusion: Mapped[Optional[str]] = mapped_column(Text)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    snapshot: Mapped[Optional[dict]] = mapped_column(JSON)
+
+
+class InitiativeLegacyReviewModel(Base):
+    __tablename__ = "initiative_legacy_reviews"
+
+    initiative_id: Mapped[str] = mapped_column(ForeignKey("initiatives.id", ondelete="CASCADE"), primary_key=True)
+    conclusion: Mapped[Optional[str]] = mapped_column(Text)
+    snapshot: Mapped[dict] = mapped_column(JSON)

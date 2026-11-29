@@ -37,6 +37,7 @@ vi.mock('../components/ChartPanel', () => ({
 }))
 
 const sampleDashboard: Dashboard = {
+  sla_history: { paused: 1, completed_late: 3 },
   metrics: [
     { key: 'total', label: '工单总数', value: 18, unit: '件', has_samples: true },
     { key: 'due_soon', label: '即将超时', value: 1, unit: '件', has_samples: true },
@@ -135,6 +136,7 @@ describe('DashboardPage interactive cockpit', () => {
     )
 
     expect(await screen.findByText('AI 辅助效能（近 7 天）')).toBeInTheDocument()
+    expect(screen.getByText('历史超时办结：3 件工单（按工单去重，含重新办理的工单）')).toBeInTheDocument()
     expect(screen.getByText('仅作辅助建议 · 零越权改单')).toBeInTheDocument()
     expect(screen.getByText('24.2')).toBeInTheDocument()
     expect(screen.getByText('小时')).toBeInTheDocument()

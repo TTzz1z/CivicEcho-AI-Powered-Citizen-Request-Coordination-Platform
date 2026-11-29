@@ -1,4 +1,4 @@
-import { ApiError, api, extractDispositionFilename } from './client'
+import { ApiError, api, extractDispositionFilename, triggerBlobDownload } from './client'
 import { consumeSseStream, openSseFetch } from './sse'
 import type {
   ApiSuccess, KbChunkPage, KbCitation, KbDocCreatePayload, KbDocFilters, KbDocPage,
@@ -63,9 +63,11 @@ export async function uploadKbDocument(file: File, payload: KbUploadPayload): Pr
   })).data.data
 }
 
-export async function downloadKbDocumentUrl(docId: number): Promise<string> {
-  // axios baseURL already includes /api/v1
-  return `/api/v1${BASE}/documents/${docId}/download`
+export async function downloadKbDocument(docId: number, version: number): Promise<void> {
+  const response = await api.get<Blob>(`${BASE}/documents/${docId}/download`, {
+    params: { version }, responseType: 'blob', timeout: 60_000,
+  })
+  triggerBlobDownload(response.data, extractDispositionFilename(response.headers['content-disposition'], 'document.pdf'))
 }
 
 // ===== Lifecycle =====
@@ -96,6 +98,16 @@ export async function reindexKbDocument(docId: number): Promise<{ id: number; pa
 
 export async function listKbDocumentVersions(docId: number): Promise<KbDocument[]> {
   return (await api.get<ApiSuccess<KbDocument[]>>(`${BASE}/documents/${docId}/versions`)).data.data
+}
+
+export async function flagKbOcrPages(docId: number, pages: number[]): Promise<void> {
+  await api.post(`${BASE}/documents/${docId}/ocr-flag`, { pages })
+}
+
+export async function reviewKbOcrPage(docId: number, page: number, text: string, blank: boolean): Promise<void> {
+  await api.post(`${BASE}/documents/${docId}/ocr-review`, {
+    pages: blank ? {} : { [page]: text }, blank_pages: blank ? [page] : [],
+  })
 }
 
 export async function listKbChunks(docId: number, page = 1, pageSize = 20): Promise<KbChunkPage> {

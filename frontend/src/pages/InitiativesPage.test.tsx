@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp } from '../test/render'
 import { InitiativesPage } from './InitiativesPage'
+import { getInitiative, getInitiativeIncidents, listInitiatives } from '../api/initiatives'
 
 const auth = { user: { id: 8, role: 'admin', display_name: '管理员' } }
 vi.mock('../auth/AuthContext', () => ({ useAuth: () => auth }))
@@ -48,6 +49,9 @@ vi.mock('../api/initiatives', () => ({
 describe('InitiativesPage', () => {
   beforeEach(() => {
     auth.user = { id: 8, role: 'admin', display_name: '管理员' }
+    vi.mocked(listInitiatives).mockReset().mockResolvedValue({ items: [row as never], page: 1, page_size: 20, total: 1 })
+    vi.mocked(getInitiative).mockReset().mockResolvedValue(row as never)
+    vi.mocked(getInitiativeIncidents).mockReset().mockResolvedValue({ items: [], page: 1, page_size: 10, total: 0 })
   })
   it('shows administrator actions and observation figures', async () => {
     renderApp(<InitiativesPage />)
@@ -55,6 +59,30 @@ describe('InitiativesPage', () => {
     expect(await screen.findByText('独立事件')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '纳入事件' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '登记措施' })).toBeInTheDocument()
+  })
+  it('does not request unavailable legacy snapshots and labels current manual links', async () => {
+    vi.mocked(getInitiative).mockResolvedValue({ ...row, status: 'closed', legacy_history: true, rounds: [] } as never)
+    renderApp(<InitiativesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '积水治理' }))
+    expect(await screen.findByText('历史明细不可还原')).toBeInTheDocument()
+    expect(getInitiativeIncidents).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByLabelText('事件明细范围'))
+    await userEvent.click(await screen.findByText('当前人工纳入'))
+    await vi.waitFor(() => expect(getInitiativeIncidents).toHaveBeenCalledWith('i1', 'linked', 1, undefined))
+  })
+  it('resets the selected round when closing and opening another initiative', async () => {
+    const second = { ...row, id: 'i2', title: '另一专项' }
+    const first = { ...row, rounds: [{ number: 1, implemented_at: stats.start, measures: '措施', conclusion: '结论', reviewed_at: stats.end, snapshot_available: true }] }
+    vi.mocked(listInitiatives).mockResolvedValue({ items: [first, second] as never, page: 1, page_size: 20, total: 2 })
+    vi.mocked(getInitiative).mockImplementation(async (id) => (id === 'i1' ? first : second) as never)
+    renderApp(<InitiativesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '积水治理' }))
+    await userEvent.click(await screen.findByLabelText('选择治理轮次'))
+    await userEvent.click(await screen.findByText(/第 1 轮/))
+    await vi.waitFor(() => expect(getInitiativeIncidents).toHaveBeenCalledWith('i1', 'baseline', 1, 1))
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await userEvent.click(await screen.findByRole('button', { name: '另一专项' }))
+    await vi.waitFor(() => expect(getInitiativeIncidents).toHaveBeenCalledWith('i2', 'baseline', 1, undefined))
   })
   it('does not offer implementation to another department member', async () => {
     auth.user = { id: 8, role: 'department_staff', display_name: '部门人员' }

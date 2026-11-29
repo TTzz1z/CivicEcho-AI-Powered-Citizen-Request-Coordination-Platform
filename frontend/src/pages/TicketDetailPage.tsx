@@ -134,8 +134,8 @@ export function TicketDetailPage(){
   const listSearch = location.state?.ticketListSearch
   const returnPath = typeof listSearch === 'string' && listSearch.startsWith('?') ? ticketListPath + listSearch : ticketListPath
   const latestHistory=[...t.history].sort((a,b)=>dayjs(b.created_at).valueOf()-dayjs(a.created_at).valueOf())[0]
-  const slaMessage=({overdue:'已超时',due_soon:'即将超时',paused:'计时已暂停',on_track:'时限正常'} as Record<string,string>)[t.sla_state]
-  const slaDetail=t.sla_paused_at?`暂停原因：${t.sla_pause_reason}`:t.remaining_seconds!=null?`${t.remaining_seconds<0?'超出':'剩余'} ${Math.floor(Math.abs(t.remaining_seconds)/3600)} 小时 ${Math.floor(Math.abs(t.remaining_seconds)%3600/60)} 分钟`:'暂无截止时间'
+  const slaMessage=({overdue:'已超时',due_soon:'即将超时',paused:'计时已暂停',on_track:'时限正常',completed_late:'超时办结',not_applicable:'不适用'} as Record<string,string>)[t.sla_state]
+  const slaDetail=t.sla_state==='not_applicable'?'不予受理的工单不纳入办理时限统计':t.sla_paused_at?`暂停原因：${t.sla_pause_reason}`:t.remaining_seconds!=null?`${t.remaining_seconds<0?'超出':'剩余'} ${Math.floor(Math.abs(t.remaining_seconds)/3600)} 小时 ${Math.floor(Math.abs(t.remaining_seconds)%3600/60)} 分钟`:'暂无截止时间'
   const slaStarts = t.status === 'pending' ? t.created_at : t.accepted_at
   const slaEnds = t.status === 'pending' ? t.accept_due_at : t.resolve_due_at
   const slaBudget = slaStarts && slaEnds && t.handling_round <= 1 ? (Date.parse(slaEnds) - Date.parse(slaStarts)) / 1000 : 0
@@ -230,7 +230,7 @@ export function TicketDetailPage(){
           }] : []),
         ]}
       />
-    </div><aside><Card title="SLA 时限" className={`surface detail-card sla-card ${t.sla_state}`}><Alert showIcon type={t.sla_state==='overdue'?'error':t.sla_state==='due_soon'?'warning':t.sla_state==='paused'?'info':'success'} title={slaMessage} description={slaDetail}/>
+    </div><aside><Card title="SLA 时限" className={`surface detail-card sla-card ${t.sla_state}`}><Alert showIcon type={t.sla_state==='overdue'||t.sla_state==='completed_late'?'error':t.sla_state==='due_soon'?'warning':t.sla_state==='paused'||t.sla_state==='not_applicable'?'info':'success'} title={slaMessage} description={slaDetail}/>
       {remaining != null && slaBudget > 0 && t.sla_state !== 'paused' && <progress
         className="ticket-sla-progress" aria-label="当前阶段已用时限" max={slaBudget} value={Math.min(slaBudget, Math.max(0, slaBudget - remaining))} />}
       <Descriptions style={{marginTop:16}} column={1} items={[

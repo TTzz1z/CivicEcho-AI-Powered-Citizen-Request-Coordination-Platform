@@ -464,6 +464,27 @@ class KnowledgeBaseService:
             logger.warning("KB file storage failed: %s", exc)
             raise BusinessError("KB_STORAGE_UNAVAILABLE", "知识库文件存储暂时不可用", 503) from exc
 
+    def flag_ocr_pages(self, doc_id: int, principal: Principal, page_numbers: list[int]) -> KbDocumentModel:
+        doc = self.db.get(KbDocumentModel, doc_id, with_for_update=True, populate_existing=True)
+        if doc is None:
+            raise BusinessError("DOCUMENT_NOT_FOUND", "知识文档不存在", 404)
+        self._require_dept_access(doc, principal, allow_admin=True)
+        if doc.status not in {"DRAFT", "REJECTED"} or doc.index_status == "building" or doc.file_type != "pdf":
+            raise BusinessError("OCR_DOCUMENT_NOT_EDITABLE", "仅可标记未发布且未在索引中的 PDF 草稿", 409)
+        meta = json.loads(doc.meta_json or "{}")
+        pages = (doc.raw_content or "").split("\f")
+        if len(pages) != meta.get("page_count"):
+            raise BusinessError("OCR_PAGE_MAP_UNAVAILABLE", "原始页映射不可用，请重新上传源 PDF", 409)
+        if not page_numbers or any(number < 1 or number > len(pages) for number in page_numbers):
+            raise BusinessError("OCR_INVALID_PAGES", "页码超出文档范围", 422)
+        meta["ocr_required_pages"] = sorted(set(meta.get("ocr_required_pages", [])) | set(page_numbers))
+        doc.ocr_status = "required"
+        doc.meta_json = json.dumps(meta, ensure_ascii=False)
+        self.audit.log(principal, "kb_flag_ocr_pages", resource_type="kb_document",
+                       resource_id=str(doc.id), details={"pages": sorted(set(page_numbers))}, commit=False)
+        self.db.commit()
+        return doc
+
     def record_reviewed_ocr(
         self, doc_id: int, principal: Principal, page_text: dict[int, str], blank_pages: list[int],
     ) -> KbDocumentModel:
@@ -485,6 +506,8 @@ class KnowledgeBaseService:
             raise BusinessError("OCR_PAGE_MAP_UNAVAILABLE", "原始页映射不可用，请重新上传源 PDF", 409)
         for number, body in page_text.items():
             pages[number - 1] = body.strip()
+        for number in blank_pages:
+            pages[number - 1] = ""
         content = "\f".join(pages)
         if len(content) > MAX_PARSE_TEXT_CHARS or any(not body.strip() for body in page_text.values()):
             raise BusinessError("OCR_INVALID_TEXT", "复核正文为空或超过解析上限", 422)
@@ -558,7 +581,9 @@ class KnowledgeBaseService:
         return doc
 
     def submit_for_review(self, doc_id: int, principal: Principal):
-        doc = self._get_doc(doc_id)
+        doc = self.db.get(KbDocumentModel, doc_id, with_for_update=True, populate_existing=True)
+        if doc is None:
+            raise BusinessError("DOCUMENT_NOT_FOUND", "知识文档不存在", 404)
         # P0-D fix: admin can submit any document for review.
         self._require_dept_access(doc, principal, allow_admin=True)
         if doc.status not in {"DRAFT", "REJECTED"}:
@@ -572,7 +597,9 @@ class KnowledgeBaseService:
     def review_document(self, doc_id: int, decision: str, comment: str, principal: Principal):
         if principal.role != "admin":
             raise PermissionDenied("只有管理员可以审核文档")
-        doc = self._get_doc(doc_id)
+        doc = self.db.get(KbDocumentModel, doc_id, with_for_update=True, populate_existing=True)
+        if doc is None:
+            raise BusinessError("DOCUMENT_NOT_FOUND", "知识文档不存在", 404)
         if doc.status != "REVIEWING":
             raise BusinessError("INVALID_STATUS", "只有待审核状态可以审核", 409)
         if decision == "publish":
@@ -593,7 +620,9 @@ class KnowledgeBaseService:
             raise PermissionDenied("仅管理员可直接发布")
         if not self.settings.kb_allow_direct_publish:
             raise BusinessError("DIRECT_PUBLISH_DISABLED", "管理员直发已被禁用", 403)
-        doc = self._get_doc(doc_id)
+        doc = self.db.get(KbDocumentModel, doc_id, with_for_update=True, populate_existing=True)
+        if doc is None:
+            raise BusinessError("DOCUMENT_NOT_FOUND", "知识文档不存在", 404)
         if doc.status not in {"DRAFT", "REJECTED"}:
             raise BusinessError("INVALID_STATUS", "只有草稿/驳回状态可直接发布", 409)
         if not doc.raw_content or not doc.raw_content.strip():
@@ -604,12 +633,26 @@ class KnowledgeBaseService:
 
     def _publish_internal(self, doc: KbDocumentModel, principal: Principal, comment: str = ""):
         """Index first; only mark PUBLISHED (and withdraw old) after index_status=ready."""
+        doc = self.db.get(KbDocumentModel, doc.id, with_for_update=True, populate_existing=True)
+        if doc is None:
+            raise BusinessError("DOCUMENT_NOT_FOUND", "知识文档不存在", 404)
+        if doc.status not in {"DRAFT", "REJECTED", "REVIEWING"}:
+            raise BusinessError("INVALID_STATUS", "文档状态已变化，请刷新后重试", 409)
         pending = json.loads(doc.meta_json or "{}").get("ocr_required_pages", [])
         if pending:
             raise BusinessError("OCR_REVIEW_REQUIRED", "文档仍有缺少文本的页面待复核", 409, {"pages": pending})
         replaces_id = doc.replaces_doc_id
+        source_content, source_status = doc.raw_content, doc.status
         self._parse_and_index(doc, principal)
-        doc = self.db.get(KbDocumentModel, doc.id)
+        # Indexing commits its lease and activation. Reacquire the same row lock
+        # before publishing and recheck the gate after those transaction gaps.
+        doc = self.db.get(KbDocumentModel, doc.id, with_for_update=True, populate_existing=True)
+        if doc is not None:
+            pending = json.loads(doc.meta_json or "{}").get("ocr_required_pages", [])
+            if pending:
+                raise BusinessError("OCR_REVIEW_REQUIRED", "文档仍有缺少文本的页面待复核", 409, {"pages": pending})
+            if doc.raw_content != source_content or doc.status != source_status:
+                raise BusinessError("INDEX_SOURCE_CHANGED", "文档已更新，请重新审核", 409)
         if not doc or doc.index_status != "ready":
             # Keep DRAFT/REVIEWING (or prior non-published status); old published stays live.
             raise BusinessError(

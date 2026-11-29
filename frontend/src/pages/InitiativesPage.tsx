@@ -97,6 +97,7 @@ export function InitiativesPage() {
   const [selected, setSelected] = useState<string>()
   const [window, setWindow] = useState<InitiativeWindow>('baseline')
   const [incidentPage, setIncidentPage] = useState(1)
+  const [roundNumber, setRoundNumber] = useState<number>()
   const [now, setNow] = useState(() => Date.now())
   const [creating, setCreating] = useState(false)
   const [action, setAction] = useState<Action>()
@@ -114,10 +115,12 @@ export function InitiativesPage() {
     queryFn: () => getInitiative(selected!),
     enabled: !!selected,
   })
+  const legacyWindowUnavailable = !!detail.data?.legacy_history && detail.data.status === 'closed' &&
+    !detail.data.rounds?.length && window !== 'linked'
   const incidents = useQuery({
-    queryKey: ['initiative-incidents', selected, window, incidentPage],
-    queryFn: () => getInitiativeIncidents(selected!, window, incidentPage),
-    enabled: !!selected && !!detail.data && (window !== 'follow_up' || !!detail.data.implemented_at),
+    queryKey: ['initiative-incidents', selected, window, incidentPage, roundNumber],
+    queryFn: () => getInitiativeIncidents(selected!, window, incidentPage, roundNumber),
+    enabled: !!selected && !!detail.data && !legacyWindowUnavailable && (window !== 'follow_up' || !!detail.data.implemented_at || !!roundNumber),
   })
   const categories = useQuery({ queryKey: ['categories'], queryFn: listCategories, enabled: creating })
   const departments = useQuery({ queryKey: ['departments'], queryFn: listDepartments, enabled: creating })
@@ -224,6 +227,7 @@ export function InitiativesPage() {
                     type="link"
                     onClick={() => {
                       setSelected(r.id)
+                      setRoundNumber(undefined)
                       setWindow('baseline')
                       setIncidentPage(1)
                     }}
@@ -248,6 +252,7 @@ export function InitiativesPage() {
                     type="link"
                     onClick={() => {
                       setSelected(r.id)
+                      setRoundNumber(undefined)
                       setWindow('baseline')
                       setIncidentPage(1)
                     }}
@@ -263,7 +268,7 @@ export function InitiativesPage() {
       <Drawer
         title={row?.title || '治理专项详情'}
         open={!!selected}
-        onClose={() => setSelected(undefined)}
+        onClose={() => { setSelected(undefined); setRoundNumber(undefined); setWindow('baseline'); setIncidentPage(1) }}
         size="large"
         loading={detail.isLoading}
         extra={
@@ -326,10 +331,39 @@ export function InitiativesPage() {
                 { key: 'conclusion', label: '复查结论', children: row.conclusion || '—', span: 2 },
               ]}
             />
-            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+            <Typography.Text type="secondary">
+              {row.aggregate_policy === 'all_matching_incidents' ? '统计范围：同地点、同分类的全部事件。' : '统计范围：本部门当前有权查看的事件。'}
+            </Typography.Text>
+            {row.legacy_history && <Alert type="info" showIcon title="历史记录" description={
+              <Space direction="vertical">
+                <span>旧复查未保存轮次和事件成员，不能还原历史明细。</span>
+                {row.legacy_review?.conclusion && <span>历史结论：{row.legacy_review.conclusion}</span>}
+                {row.legacy_review?.snapshot && <span>历史复查：{date(row.legacy_review.snapshot.observed_at)}，基线事件 {row.legacy_review.snapshot.baseline.incidents}，实施后事件 {row.legacy_review.snapshot.follow_up.incidents}</span>}
+              </Space>
+            } />}
+            {!!row.rounds?.length && (
+              <Card size="small" title="治理轮次">
+                <Space direction="vertical" style={{ width: '100%' }}>
+                  <Select aria-label="选择治理轮次" virtual={false} value={roundNumber ?? 0} style={{ width: '100%' }}
+                    onChange={(value: number) => { setRoundNumber(value || undefined); setIncidentPage(1); setWindow('baseline') }}
+                    options={[{ value: 0, label: '当前状态' }, ...row.rounds.map((item) => ({ value: item.number, label: `第 ${item.number} 轮 · ${date(item.implemented_at)}` }))]} />
+                  {roundNumber && row.rounds.filter((item) => item.number === roundNumber).map((item) => (
+                    <div key={item.number}>
+                      <p>措施：{item.measures}</p>
+                      <p>结论：{item.conclusion || '尚未复查'}</p>
+                      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+                        <Stats title="基线窗口" stats={item.baseline} />
+                        <Stats title="实施后观察窗口" stats={item.follow_up} />
+                      </div>
+                    </div>
+                  ))}
+                </Space>
+              </Card>
+            )}
+            {!roundNumber && <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
               <Stats title="基线窗口" stats={row.baseline} />
               <Stats title="实施后观察窗口" stats={row.follow_up} />
-            </div>
+            </div>}
             <Card
               size="small"
               title="事件明细"
@@ -344,16 +378,19 @@ export function InitiativesPage() {
                   }}
                   options={[
                     { value: 'baseline', label: '基线窗口' },
-                    { value: 'follow_up', label: '实施后窗口', disabled: !row.implemented_at },
-                    { value: 'linked', label: '人工纳入' },
+                    { value: 'follow_up', label: '实施后窗口', disabled: !row.implemented_at && !roundNumber },
+                    { value: 'linked', label: row.legacy_history && row.status === 'closed' && !row.rounds?.length ? '当前人工纳入' : '人工纳入' },
                   ]}
                 />
               }
             >
-              {incidents.isError ? (
+              {legacyWindowUnavailable ? (
+                <Alert type="info" showIcon title="历史明细不可还原" description="旧复查未保存事件成员；可选择当前人工纳入查看现在的关联。" />
+              ) : incidents.isError ? (
                 <ErrorState error={incidents.error} retry={() => incidents.refetch()} />
               ) : (
                 <Table
+                  scroll={{ x: 640 }}
                   size="small"
                   rowKey="id"
                   loading={incidents.isLoading}
@@ -381,7 +418,7 @@ export function InitiativesPage() {
                     {
                       title: '复发',
                       dataIndex: 'recurrence_of_id',
-                      render: (v: string | null) => (v ? '是' : '否'),
+                      render: (_: string | null, r: { id: string; is_recurrence?: boolean; recurrence_of_id?: string | null }) => (r.is_recurrence || r.recurrence_of_id ? '是' : '否'),
                     },
                   ]}
                 />

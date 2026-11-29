@@ -656,7 +656,7 @@ class TicketFilterQuery(BaseModel):
     department_id: Optional[int] = Field(default=None, gt=0)
     category_id: Optional[int] = Field(default=None, gt=0)
     priority: Optional[str] = None
-    sla_state: Optional[Literal["on_track", "due_soon", "overdue", "paused", "completed_late"]] = None
+    sla_state: Optional[Literal["on_track", "due_soon", "overdue", "paused", "completed_late", "not_applicable"]] = None
     work_queue: Optional[Literal["awaiting_review", "returned"]] = None
     created_from: Optional[datetime] = None
     created_to: Optional[datetime] = None

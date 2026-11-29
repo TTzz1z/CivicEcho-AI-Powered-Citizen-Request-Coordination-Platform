@@ -272,9 +272,32 @@ test('治理专项由管理员启动、责任部门实施并在观察期后保�
   const finish = page.getByRole('dialog', { name: '保存复查' })
   await finish.getByLabel('复查结论').fill('复查窗口内无新增独立事件，保持定期巡查')
   await finish.getByLabel('操作说明').fill('管理员核对基线、复查及事件明细')
+  await finish.getByLabel('继续治理（返回进行中）').check()
+  await finish.getByRole('button', { name: /^确\s*定$/ }).click()
+  await expect(finish).toBeHidden()
+  await page.getByRole('button', { name: '登记措施' }).click()
+  const secondMeasure = page.getByRole('dialog', { name: '登记措施' })
+  await secondMeasure.getByLabel('治理措施').fill('第二轮增加雨季巡查')
+  await secondMeasure.getByLabel('操作说明').fill('继续落实治理措施')
+  await secondMeasure.getByRole('button', { name: /^确\s*定$/ }).click()
+  await expect(secondMeasure).toBeHidden()
+  await expect(review).toBeEnabled({ timeout: 15_000 })
+  await review.click()
+  await finish.getByLabel('复查结论').fill('第二轮复查继续保持巡查')
+  await finish.getByLabel('操作说明').fill('核对第二轮治理结果')
   await finish.getByRole('button', { name: /^确\s*定$/ }).click()
   await expect(finish).toBeHidden()
   await expect(page.getByText(/复查快照/).first()).toBeVisible()
+  await page.getByLabel('选择治理轮次').click()
+  await page.getByRole('option', { name: /第 1 轮/ }).click()
+  await expect(page.getByText('措施：清理排水口并设置定期巡查')).toBeVisible()
+  await expect(page.getByText('结论：复查窗口内无新增独立事件，保持定期巡查')).toBeVisible()
+  await expect(page.getByText(eventTitle, { exact: true })).toBeVisible()
+  await page.getByLabel('选择治理轮次').click()
+  await page.getByRole('option', { name: /第 2 轮/ }).click()
+  await expect(page.getByText('措施：第二轮增加雨季巡查')).toBeVisible()
+  await expect(page.getByText('结论：第二轮复查继续保持巡查')).toBeVisible()
+  await expect(page.getByText(eventTitle, { exact: true })).toBeVisible()
   await page.setViewportSize({ width: 390, height: 780 })
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
   const result = await call<{ status: string; review_snapshot: { baseline: { incidents: number }; follow_up: { incidents: number } } }>(
@@ -285,14 +308,31 @@ test('治理专项由管理员启动、责任部门实施并在观察期后保�
   expect((await request.get('/api/v1' + initiativePath, { headers: auth(agent) })).status()).toBe(403)
 })
 
-function twoPagePolicyPdf() {
-  const stream = '0.13 0.30 0.53 rg 24 96 148 42 re f\n'
+async function twoPagePolicyPdf(page: Page, lines: string[]) {
+  // Draw the exact reviewed text as raster pixels, below the area heuristic.
+  const pixels = await page.evaluate((textLines) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1080; canvas.height = 200
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = 'white'; ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.fillStyle = 'black'; ctx.font = '32px sans-serif'
+    textLines.forEach((line, i) => ctx.fillText(line, 12, 40 + i * 45))
+    const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+    const gray = new Uint8Array(canvas.width * canvas.height)
+    for (let i = 0; i < gray.length; i++) gray[i] = rgba[i * 4]
+    return Array.from(gray)
+  }, lines)
+  const { deflateSync } = await import('node:zlib')
+  const image = deflateSync(Buffer.from(pixels)).toString('hex') + '>'
+  const stream = 'BT /F1 12 Tf 36 755 Td (Searchable header with more than forty characters here) Tj ET\nq 540 0 0 100 36 600 cm /Im1 Do Q\n'
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 180] /Resources << >> >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 180] /Resources << >> /Contents 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> /XObject << /Im1 7 0 R >> >> /Contents 5 0 R >>',
     '<< /Length ' + stream.length + ' >>\nstream\n' + stream + 'endstream',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /XObject /Subtype /Image /Width 1080 /Height 200 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter [/ASCIIHexDecode /FlateDecode] /Length ' + image.length + ' >>\nstream\n' + image + '\nendstream',
   ]
   const offsets: number[] = []
   let pdf = '%PDF-1.4\n'
@@ -301,29 +341,84 @@ function twoPagePolicyPdf() {
     pdf += (position + 1) + ' 0 obj\n' + object + '\nendobj\n'
   })
   const xref = pdf.length
-  pdf += 'xref\n0 6\n0000000000 65535 f \n' + offsets.map(offset =>
+  pdf += 'xref\n0 8\n0000000000 65535 f \n' + offsets.map(offset =>
     String(offset).padStart(10, '0') + ' 00000 n \n',
   ).join('')
-  pdf += 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n'
+  pdf += 'trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n'
   return Buffer.from(pdf, 'ascii')
 }
 
 test('政策咨询保留授权引用并在当前工作台定位原文页', async ({ page, request }) => {
+  test.setTimeout(120_000)
   const [admin, citizen] = await Promise.all([loginToken(request, 'admin_local'), loginToken(request, 'citizen_local')])
   const title = '验收专用蓝鹭排水巡查政策 ' + randomUUID().slice(0, 6)
-  const content = '蓝鹭排水巡查政策。蓝鹭排水巡查申请需要填写登记表，提供现场照片和设施具体位置。蓝鹭排水巡查办理材料以本页为准。申请人可在线提交蓝鹭排水巡查登记表。'
+  const lines = ['蓝鹭排水巡查政策。', '蓝鹭排水巡查申请需要填写登记表，提供现场照片和设施具体位置。', '蓝鹭排水巡查办理材料以本页为准。', '申请人可在线提交蓝鹭排水巡查登记表。']
+  const content = 'Searchable header with more than forty characters here\n' + lines.join('')
+  const sourcePdf = await twoPagePolicyPdf(page, lines)
   const upload = await request.post('/api/v1/kb/documents/upload', {
     headers: auth(admin),
     multipart: {
       title, doc_number: '测验蓝鹭〔2026〕001号', issuing_authority: '验收政策服务中心', visibility: 'PUBLIC',
-      file: { name: '蓝鹭排水巡查政策.pdf', mimeType: 'application/pdf', buffer: twoPagePolicyPdf() },
+      file: { name: '蓝鹭排水巡查政策.pdf', mimeType: 'application/pdf', buffer: sourcePdf },
     },
   })
   expect(upload.ok(), 'upload source PDF').toBeTruthy()
   const source = (await upload.json()).data as { id: number; version: number }
   const path = '/kb/documents/' + source.id
-  await call(request, path + '/ocr-review', admin, { pages: { '2': content }, blank_pages: [1] })
-  await call(request, path + '/publish', admin, { comment: '发布浏览器验收政策原文' })
+  const initial = await call<{ meta: { ocr_required_pages: number[] } }>(request, path, admin)
+  expect(initial.meta.ocr_required_pages).toEqual([1])
+  await login(page, 'admin_local', '/admin/dashboard')
+  await page.getByRole('menuitem', { name: '部门文档维护' }).click()
+  await expect(page).toHaveURL(/\/department\/kb$/)
+  await page.getByLabel('关键词', { exact: true }).fill(title)
+  await page.getByRole('button', { name: title, exact: true }).click()
+  const detail = page.getByRole('dialog', { name: title })
+  await detail.getByRole('button', { name: '核对 PDF 页面' }).click()
+  const ocr = page.getByRole('dialog', { name: '核对 PDF 页面' })
+  await expect(ocr).toContainText('待核对页：1；共')
+  const original = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/v1' + path + '/download' &&
+    new URL(response.url()).searchParams.get('version') === String(source.version),
+  )
+  await ocr.getByRole('button', { name: '下载源文件' }).click()
+  const originalResponse = await original
+  expect(originalResponse.ok()).toBeTruthy()
+  expect(originalResponse.request().headers().authorization).toMatch(/^Bearer /)
+  expect(await originalResponse.body()).toEqual(sourcePdf)
+  await ocr.getByLabel('页码').fill('2')
+  await ocr.getByRole('button', { name: '标记为待核对' }).click()
+  await expect(ocr).toContainText('待核对页：1、2；共')
+  const blocked = await request.post('/api/v1' + path + '/publish', { headers: auth(admin), data: { comment: '核对门禁' } })
+  expect(blocked.status()).toBe(409)
+  await ocr.getByLabel('该页完整正文').fill('仅用于第 2 页的草稿')
+  await ocr.getByLabel('页码').fill('1')
+  await expect(ocr.getByLabel('该页完整正文')).toHaveValue('')
+  await ocr.getByRole('checkbox', { name: '确认此页为空白页' }).check()
+  await ocr.getByLabel('页码').fill('2')
+  await expect(ocr.getByRole('checkbox', { name: '确认此页为空白页' })).not.toBeChecked()
+  await ocr.getByLabel('该页完整正文').fill(content)
+  await ocr.getByRole('button', { name: '保存核对结果' }).click()
+  await expect(ocr).toContainText('待核对页：1；共')
+  await ocr.getByLabel('页码').fill('1')
+  await ocr.getByRole('checkbox', { name: '确认此页为空白页' }).check()
+  await ocr.getByRole('button', { name: '保存核对结果' }).click()
+  await expect(ocr).toContainText('待核对页：无；共')
+  await ocr.getByRole('button', { name: /^关\s*闭$/ }).click()
+  await expect(ocr).toBeHidden()
+  await detail.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(detail).toBeHidden()
+  const documentRow = page.getByRole('row').filter({ hasText: title })
+  await documentRow.getByRole('button', { name: '提交审核' }).click()
+  await expect(documentRow).toContainText('待审核')
+  await page.getByRole('menuitem', { name: '知识库治理审核' }).click()
+  const reviewRow = page.getByRole('row').filter({ hasText: title })
+  await reviewRow.getByRole('button', { name: /^审\s*核$/ }).click()
+  await page.getByRole('dialog', { name: '审核文档 #' + source.id }).getByRole('button', { name: '通过并发布' }).click()
+  await expect(reviewRow).toHaveCount(0, { timeout: 30_000 })
+  const published = await call<{ status: string; meta: { source_sha256: string; ocr_required_pages: number[] } }>(request, path, admin)
+  expect(published.status).toBe('PUBLISHED')
+  expect(published.meta.ocr_required_pages).toEqual([])
+  expect(published.meta.source_sha256).toBeTruthy()
   const downloadPath = '/api/v1' + path + '/download'
   expect((await request.get(downloadPath + '?version=' + source.version, { headers: auth(citizen) })).status()).toBe(200)
   expect((await request.get(downloadPath + '?version=' + source.version)).status()).toBe(401)

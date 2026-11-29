@@ -2,7 +2,16 @@
 
 隔离数据库完成迁移后运行后端回归。全量 pytest、浏览器写操作、容量和生产备份演练均使用专用数据库或 Compose 项目。演示库只用于演示种子、限定的真模型评测和界面检查。
 
-## v2 实测门禁
+当前版本的四角色场景与升级验收见[后端工作流](BACKEND_WORKFLOW.md)。默认 Chromium 冒烟覆盖共同处置、连续两轮治理和政策 PDF 从人工核对到市民预览。Windows 本机使用已安装 Chrome 时，可在运行 `scripts/run-e2e.ps1` 前设置 `$env:E2E_CHROMIUM_CHANNEL='chrome'`。
+
+## 本轮回归
+
+- 隔离 PostgreSQL 全量 pytest：**309 项通过**。
+- Vitest：**139 项通过**。
+- Chromium 使用本机 Chrome 在隔离 Compose 栈执行，全量 **76 项通过**，默认冒烟子集 **13 项通过**。两组结果包含相同用例。
+- [20 题政策核对包](../backend/evaluation/policy_review_20.md)的市民角色离线回放：**20/20 执行，0 异常**；检索命中及引用正确均 20/20，按题平均引用精度 0.76，事实关键词覆盖 6/20，抽取式模板一致性 20/20。未进行人工忠实度评分；自动指标不等于人工核对结果。
+
+## 0033 版本的历史验收
 
 | 验证 | 结果 |
 | --- | --- |
@@ -42,7 +51,7 @@ $env:VITE_DEMO_MODE = 'true'
 npm run build
 ```
 
-隔离浏览器套件使用 `scripts/run-e2e.ps1` 或 `scripts/run-e2e.sh`。参见 [执行参数与结果](TEST_READY.md)。CI 默认跑 Chromium Smoke。全量 Chromium 已独立本机执行，Firefox、WebKit 和远程 CI 运行不在本轮实测记录中。
+隔离浏览器套件使用 `scripts/run-e2e.ps1` 或 `scripts/run-e2e.sh`。CI 默认跑 Chromium 冒烟。本轮记录来自本机 Chrome，Firefox、WebKit 和远程 CI 并未执行。[执行参数与结果](TEST_READY.md)
 
 - 真实供应方测试、拒答和质量指标见 [RAG 评测](RAG_EVALUATION.md)。
 - 扫描、HTTPS 和损坏备份拦截见 [生产等价演练](PRODUCTION_ACCEPTANCE.md)。

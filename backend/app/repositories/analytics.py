@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from ..config import get_settings
 from ..models import CategoryModel, DepartmentModel, TicketModel
-from ..sla import active_deadline_matches, sla_filter
+from ..sla import active_deadline_matches, historical_completed_late, sla_filter
 
 
 class AnalyticsRepository:
@@ -74,7 +74,7 @@ class AnalyticsRepository:
         hours = get_settings().worker_due_soon_hours
         paused, completed_late = self.db.execute(select(
             func.count().filter(sla_filter("paused", now, hours)),
-            func.count().filter(sla_filter("completed_late", now, hours)),
+            func.count().filter(historical_completed_late()),
         ).select_from(TicketModel)).one()
         return {"paused": paused, "completed_late": completed_late}
 

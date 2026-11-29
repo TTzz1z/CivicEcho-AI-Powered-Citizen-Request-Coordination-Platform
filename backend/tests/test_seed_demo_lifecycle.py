@@ -27,6 +27,10 @@ from app.models import (
     AppealModel,
     AuditLogModel,
     FollowUpTaskModel,
+    IncidentLinkModel,
+    IncidentModel,
+    IncidentResultModel,
+    InitiativeModel,
     KbChunkModel,
     KbDocumentModel,
     KbEvalCaseModel,
@@ -109,6 +113,10 @@ def _clean_database() -> None:
             AiSuggestionModel,
             WorkOrderHistoryModel,
             WorkOrderModel,
+            InitiativeModel,
+            IncidentLinkModel,
+            IncidentResultModel,
+            IncidentModel,
             TicketAttachmentModel,
             TicketStatusHistoryModel,
             TicketModel,
@@ -119,7 +127,7 @@ def _clean_database() -> None:
         ):
             db.execute(delete(model))
         db.execute(delete(UserModel).where(UserModel.username.in_([
-            "citizen_local", "agent_local", "department_local", "admin_local",
+            "citizen_local", "citizen_rain_local", "agent_local", "department_local", "admin_local",
         ])))
         db.commit()
 
@@ -224,25 +232,25 @@ def test_seed_demo_idempotency_and_cli_banner(isolated_seed_env):
             "audits": db.scalar(select(func.count(AuditLogModel.id))),
         }
 
-    assert first["tickets"] == 18
+    assert first["tickets"] == 20
     assert second == first
     assert snap1 == snap2
-    assert snap1["tickets"] == 18
+    assert snap1["tickets"] == 20
     assert snap1["attachments"] == 3
     assert snap1["ai"] == 6
     assert snap1["notifications"] == 13
     assert snap1["followups"] == 4
     assert snap1["calls"] == 2
-    assert snap1["appeals"] == 4
+    assert snap1["appeals"] == 5
     assert snap1["feedbacks"] == 3
     assert snap1["audits"] >= 12
 
 
-def test_seed_demo_18_tickets_14_days_statuses_sla_and_queues(isolated_seed_env):
+def test_seed_demo_20_tickets_14_days_statuses_sla_and_queues(isolated_seed_env):
     seed("demo")
     with SessionLocal() as db:
         tickets = list(db.scalars(select(TicketModel).order_by(TicketModel.created_at.desc())).all())
-        assert len(tickets) == 18
+        assert len(tickets) == 20
 
         ids = {t.ticket_id for t in tickets}
         assert "QTDEMO000000000001" in ids
@@ -295,7 +303,7 @@ def test_seed_demo_18_tickets_14_days_statuses_sla_and_queues(isolated_seed_env)
 
         ticket_svc = TicketService(repo)
         sla_states_presented = {ticket_svc._present(t, admin_p).sla_state for t in tickets}
-        assert sla_states_presented == {"on_track", "due_soon", "overdue", "paused"}
+        assert {"on_track", "due_soon", "overdue", "paused", "completed_late", "not_applicable"} <= sla_states_presented
 
         # citizen_local multi-stage visibility
         citizen_tickets = repo.list(TicketQuery(page=1, page_size=50), citizen_p)
@@ -314,13 +322,13 @@ def test_seed_demo_18_tickets_14_days_statuses_sla_and_queues(isolated_seed_env)
         # Analytics dashboard KPI & 14-day trend
         analytics = AnalyticsService(AnalyticsRepository(db), AuditRepository(db), ticket_svc).dashboard(admin_p)
         metrics_by_key = {m.key: m for m in analytics.metrics}
-        assert metrics_by_key["total"].value == 18
+        assert metrics_by_key["total"].value == 20
         assert metrics_by_key["due_soon"].value >= 1
         assert metrics_by_key["overdue"].value >= 1
         assert metrics_by_key["avg_accept"].has_samples is True and metrics_by_key["avg_accept"].value > 0
         assert metrics_by_key["avg_resolve"].has_samples is True and metrics_by_key["avg_resolve"].value > 0
         assert len(analytics.intake_trend) == 14
-        assert sum(pt.count for pt in analytics.intake_trend) == 18
+        assert sum(pt.count for pt in analytics.intake_trend) == 20
         assert len(analytics.department_distribution) == 7
         assert len(analytics.request_type_distribution) == 4
 
@@ -398,13 +406,13 @@ def test_seed_demo_attachments_ai_notifications_aftercare_and_audits(isolated_se
         admin_p = Principal("user", admin.id, admin.username, admin.role, admin.department_id)
         aftercare = AftercareService(AftercareRepository(db), NotificationRepository(db), AuditRepository(db))
         assert aftercare.list_follow_ups(admin_p, 1, 20, None).total == 4
-        assert aftercare.list_appeals(admin_p, 1, 20, None).total == 4
+        assert aftercare.list_appeals(admin_p, 1, 20, None).total == 5
 
 
 def test_seed_skips_dangling_attachments_when_minio_unreachable(isolated_seed_env, monkeypatch):
     monkeypatch.setattr("app.storage.get_object_storage", lambda: UnreachableObjectStorage())
     counts = seed("demo")
-    assert counts["tickets"] == 18
+    assert counts["tickets"] == 20
     assert counts["attachments"] == 0
     with SessionLocal() as db:
         assert db.scalar(select(func.count(TicketAttachmentModel.id))) == 0
@@ -509,3 +517,88 @@ def test_seed_demo_attachments_isolated_real_minio_bucket(monkeypatch):
                 store._client.remove_bucket(bucket)
         except Exception:
             pass
+
+
+def test_rain_showcase_idempotent_history_and_frozen_drilldowns(isolated_seed_env):
+    """The actual demo seed preserves two independent replies and review rounds."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.models import InitiativeRoundModel, TicketRoundModel
+    from app.rain_showcase import LOCATION, sample_id
+    from app.security import create_access_token
+
+    ticket_ids = ['QT2026110000000019', 'QT2026110000000020']
+    initiative_id = sample_id('initiative')
+    first = seed('demo')
+    with SessionLocal() as db:
+        rounds = list(db.scalars(select(InitiativeRoundModel).where(
+            InitiativeRoundModel.initiative_id == initiative_id,
+        ).order_by(InitiativeRoundModel.number)))
+        assert [item.number for item in rounds] == [1, 2]
+        frozen_before = json.loads(json.dumps([item.snapshot for item in rounds]))
+        measures_before = [(item.measures, item.conclusion) for item in rounds]
+        tickets = list(db.scalars(select(TicketModel).where(TicketModel.ticket_id.in_(ticket_ids))
+                                  .order_by(TicketModel.ticket_id)))
+        assert len(tickets) == 2 and tickets[0].creator_user_id != tickets[1].creator_user_id
+        assert tickets[0].public_reply and tickets[1].public_reply
+        assert tickets[0].public_reply != tickets[1].public_reply
+        ticket_state = [(t.ticket_id, t.creator_user_id, t.public_reply, t.handling_round) for t in tickets]
+        assert all(ticket.location == LOCATION for ticket in tickets)
+        links = list(db.scalars(select(IncidentLinkModel).where(IncidentLinkModel.ticket_id.in_(ticket_ids))))
+        assert len(links) == 2 and links[0].incident_id == links[1].incident_id
+        ticket_rounds = list(db.scalars(select(TicketRoundModel).where(TicketRoundModel.ticket_id.in_(ticket_ids))
+                                        .order_by(TicketRoundModel.ticket_id, TicketRoundModel.number)))
+        assert [(r.ticket_id, r.number) for r in ticket_rounds] == [
+            (ticket_ids[0], 1), (ticket_ids[0], 2), (ticket_ids[1], 1),
+        ]
+        assert all(r.reply and r.reply['public_reply'] for r in ticket_rounds)
+        assert ticket_rounds[0].reply['public_reply'] != ticket_rounds[1].reply['public_reply']
+        appeal = db.scalar(select(AppealModel).where(AppealModel.ticket_id == ticket_ids[0]))
+        assert appeal and appeal.citizen_user_id == tickets[0].creator_user_id and appeal.status == 'completed'
+        assert db.scalar(select(func.count()).select_from(AppealModel).where(AppealModel.ticket_id == ticket_ids[1])) == 0
+        admin = db.scalar(select(UserModel).where(UserModel.username == 'admin_local'))
+        token = create_access_token(admin.id, admin.role)
+
+    second = seed('demo')
+    assert second == first
+    with SessionLocal() as db:
+        rounds = list(db.scalars(select(InitiativeRoundModel).where(
+            InitiativeRoundModel.initiative_id == initiative_id,
+        ).order_by(InitiativeRoundModel.number)))
+        assert [item.snapshot for item in rounds] == frozen_before
+        assert [(item.measures, item.conclusion) for item in rounds] == measures_before
+        tickets_after = list(db.scalars(select(TicketModel).where(TicketModel.ticket_id.in_(ticket_ids))
+                                       .order_by(TicketModel.ticket_id)))
+        assert [(t.ticket_id, t.creator_user_id, t.public_reply, t.handling_round) for t in tickets_after] == ticket_state
+
+    client = TestClient(app)
+    headers = {'Authorization': 'Bearer ' + token}
+    response = client.get('/api/v1/initiatives/' + initiative_id, headers=headers)
+    assert response.status_code == 200, response.text
+    data = response.json()['data']
+    assert len(data['rounds']) == 2
+    for round_number, expected_follow_up in ((1, 1), (2, 0)):
+        review = data['rounds'][round_number - 1]
+        assert review['baseline']['incidents'] == 1
+        assert review['baseline']['reports'] == 2
+        assert review['follow_up']['incidents'] == expected_follow_up
+        assert review['follow_up']['recurrences'] == expected_follow_up
+        for window in ('baseline', 'follow_up'):
+            res = client.get('/api/v1/initiatives/' + initiative_id + '/incidents', headers=headers,
+                             params={'window': window, 'round_number': round_number})
+            assert res.status_code == 200, res.text
+            page = res.json()['data']
+            snapshot = frozen_before[round_number - 1][window]
+            assert page['total'] == review[window]['incidents'] == len(snapshot['members'])
+            assert {item['id'] for item in page['items']} == {item['id'] for item in snapshot['members']}
+            assert review[window]['reports'] == len({ticket for item in snapshot['members'] for ticket in item['reports']})
+            assert review[window]['recurrences'] == sum(bool(item['recurrence_of_id']) for item in snapshot['members'])
+
+    with SessionLocal.begin() as db:
+        db.scalar(select(TicketModel).where(TicketModel.ticket_id == ticket_ids[0])).public_reply = '人工修订的居民答复'
+        db.get(InitiativeRoundModel, (initiative_id, 2)).measures = '人工修订的第二轮措施'
+    assert seed('demo') == first
+    with SessionLocal() as db:
+        assert db.scalar(select(TicketModel.public_reply).where(TicketModel.ticket_id == ticket_ids[0])) == '人工修订的居民答复'
+        assert db.get(InitiativeRoundModel, (initiative_id, 2)).measures == '人工修订的第二轮措施'
+        assert db.get(InitiativeRoundModel, (initiative_id, 2)).snapshot == frozen_before[1]

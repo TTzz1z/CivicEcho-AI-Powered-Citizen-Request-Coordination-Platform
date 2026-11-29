@@ -22,7 +22,7 @@ compose up -d --build --wait
 compose exec -T -e SEED_PASSWORD -e SEED_PROFILE backend python -m app.seed
 SUITE="${1:-full}"
 if [ "$SUITE" = "smoke" ]; then
-  (cd frontend && ./node_modules/.bin/playwright test e2e/smoke.spec.ts e2e/boundary-regression.spec.ts --project=chromium)
+  (cd frontend && ./node_modules/.bin/playwright test e2e/smoke.spec.ts e2e/boundary-regression.spec.ts e2e/backend-workflows.spec.ts --project=chromium)
 else
   VITE_DEMO_MODE=false compose build frontend
   compose run -d --no-deps --name "$PROJECT-prod-entry" -p 127.0.0.1:18082:80 frontend

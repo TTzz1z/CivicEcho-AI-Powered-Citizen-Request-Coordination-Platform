@@ -18,7 +18,7 @@ AI 提供带来源引用的政策答复、工单草稿和办件建议（全程 `
 | --- | --- | --- |
 | 数据库与迁移 | PostgreSQL 16 + `pgvector` HNSW + `pg_trgm` GIN，Alembic **`0039 (head)`**（无模型漂移） | [数据库设计](docs/database-design.md) |
 | 后端回归与静态门禁 | 隔离 PostgreSQL 上 pytest **330 项通过**。Ruff 通过，`alembic check` 无差异 | [后端工作流与验收](docs/BACKEND_WORKFLOW.md) |
-| 前端回归 | TypeScript 类型检查通过，Vitest **147 项通过**，本地 Chromium 全量 **80 项通过**。其中默认冒烟 **17 项**，涵盖主办改派、部门统计下钻、政策按生效时间交接和柳溪巷两轮治理 | [浏览器验收](docs/TEST_READY.md) · [测试说明](docs/TESTING.md) |
+| 前端回归 | TypeScript 类型检查通过，Vitest **148 项通过**，本地 Chromium 全量 **80 项通过**。其中默认冒烟 **17 项**，涵盖主办改派、部门统计下钻、政策按生效时间交接和柳溪巷两轮治理 | [浏览器验收](docs/TEST_READY.md) · [测试说明](docs/TESTING.md) |
 | 知识库评测 | 此前的 20 道合成政策题离线回放全部完成，引用正确 **20/20**、平均引用精度 **0.76**、事实关键词覆盖 **6/20**。该批次没有人工忠实度评分。另有 15 题真模型评测和 99 题离线回放记录 | [政策核对包](backend/evaluation/policy_review_20.md) · [历史 RAG 评测](docs/RAG_EVALUATION.md) |
 | 容量与准生产演练 | 1,200 工单 / 1,200 分块 1,200 次采样全 200（单并发 p95 **11.5–37.0 ms**）；7 服务隔离生产栈（Caddy + SeaweedFS + ClamAV）HTTPS、`/docs` 404、EICAR 422 拦截及损坏备份拦截恢复全通过 | [容量基线](docs/PERFORMANCE_BASELINE.md) · [生产演练](docs/PRODUCTION_ACCEPTANCE.md) |
 
@@ -39,7 +39,7 @@ AI 提供带来源引用的政策答复、工单草稿和办件建议（全程 `
 | --- | --- |
 | ![政策问答逐段输出并展示引用来源](docs/images/workspace/citizen-chat-1440.png) | ![运营总览展示 14 天登记趋势、状态聚焦与 AI 效能](docs/images/workspace/admin-dashboard-1440.png) |
 
-更多界面：[桌面工单草稿](docs/images/workspace/citizen-intake-1440.png) · [移动端草稿](docs/images/workspace/citizen-draft-390.png) · [工单生命周期](docs/images/workspace/citizen-lifecycle-1440.png) · [分栏通知中心](docs/images/workspace/citizen-notifications-1440.png) · [回访与申诉进度](docs/images/workspace/citizen-aftercare-1440.png) · [坐席分诊](docs/images/workspace/agent-triage-1440.png) · [坐席批量派发](docs/images/workspace/agent-batch-1440.png) · [部门队列](docs/images/workspace/department-queue-1440.png) · [部门办理结果](docs/images/workspace/department-result-1440.png) · [部门 PDF 预览](docs/images/workspace/department-pdf-1440.png) · [公文打印归档](docs/images/workspace/ticket-print-960.png) · [审计台账](docs/images/workspace/admin-audit-1440.png)
+更多界面：[桌面登录页](docs/images/workspace/login-desktop.jpg) · [桌面工单草稿](docs/images/workspace/citizen-intake-1440.png) · [移动端草稿](docs/images/workspace/citizen-draft-390.png) · [工单生命周期](docs/images/workspace/citizen-lifecycle-1440.png) · [分栏通知中心](docs/images/workspace/citizen-notifications-1440.png) · [回访与申诉进度](docs/images/workspace/citizen-aftercare-1440.png) · [坐席分诊](docs/images/workspace/agent-triage-1440.png) · [坐席批量派发](docs/images/workspace/agent-batch-1440.png) · [部门队列](docs/images/workspace/department-queue-1440.png) · [部门办理结果](docs/images/workspace/department-result-1440.png) · [部门 PDF 预览](docs/images/workspace/department-pdf-1440.png) · [公文打印归档](docs/images/workspace/ticket-print-960.png) · [审计台账](docs/images/workspace/admin-audit-1440.png)
 
 ## 功能与业务流程
 

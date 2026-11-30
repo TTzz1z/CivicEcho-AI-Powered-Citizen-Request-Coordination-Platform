@@ -1,6 +1,6 @@
 import { Alert, Button, Divider, Form, Input } from 'antd'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { login, register } from '../api/auth'
 import { ApiError } from '../api/client'
 import { getOidcConfig, type OidcConfig } from '../api/intelligence'
@@ -14,31 +14,6 @@ import '../styles/login.css'
 type DemoRoleKey = 'citizen' | 'agent' | 'department' | 'admin'
 type AuthMode = 'login' | 'register'
 type RegisterFormValues = CitizenRegisterPayload & { confirm_password: string }
-
-const modeTabsStyle: CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-  gap: 4,
-  padding: 4,
-  borderRadius: 9,
-  background: 'var(--ce-shell)',
-  border: '1px solid var(--ce-line)',
-  marginBottom: 22,
-}
-
-const modeTabStyle = (active: boolean): CSSProperties => ({
-  height: 36,
-  borderRadius: 7,
-  border: 'none',
-  background: active ? '#ffffff' : 'transparent',
-  color: active ? 'var(--ce-ink)' : 'var(--ce-muted)',
-  fontFamily: 'var(--ce-font)',
-  fontSize: 13.5,
-  fontWeight: active ? 600 : 500,
-  boxShadow: active ? 'var(--ce-shadow-pill)' : 'none',
-  cursor: 'pointer',
-  transition: 'all 0.14s ease',
-})
 
 function extractApiErrorMessage(err: unknown, fallback: string): string {
   if (!(err instanceof ApiError)) return fallback
@@ -56,55 +31,11 @@ function extractApiErrorMessage(err: unknown, fallback: string): string {
   return err.message || fallback
 }
 
-const ROLE_PROFILES: Record<DemoRoleKey, { label: string; user: string; route: string; title: string; perms: string[] }> = {
-  citizen: {
-    label: '市民',
-    user: 'citizen_local',
-    route: '/citizen/chat',
-    title: '市民服务空间 · Citizen',
-    perms: [
-      '对话式诉求建单与结构化草稿编辑',
-      '政策知识库 RAG 证据溯源查询',
-      '实时跟进本人全部工单与公开答复',
-      '满意度确认办结或发起申诉重办',
-    ],
-  },
-  agent: {
-    label: '坐席',
-    user: 'agent_local',
-    route: '/agent/intelligence',
-    title: '坐席分诊工作台 · Agent',
-    perms: [
-      '待受理/已受理队列与键盘高效选单',
-      'triage_assistant 智能分诊参考生成',
-      '三态人工审核（采纳 / 修订 / 拒绝）留痕',
-      '人工受理、派发责任部门与复核办结',
-    ],
-  },
-  department: {
-    label: '部门',
-    user: 'department_local',
-    route: '/department/tickets',
-    title: '部门协同工作台 · Department',
-    perms: [
-      '按办理状态与 SLA 筛选本部门协同任务',
-      'handling_assistant 核查清单与回复模板',
-      '填写真实办理结果与主办汇总送审',
-      '维护本部门政策知识库文档',
-    ],
-  },
-  admin: {
-    label: '管理员',
-    user: 'admin_local',
-    route: '/admin/dashboard',
-    title: '运营与治理中心 · Admin',
-    perms: [
-      '14 日登记趋势、SLA 风险雷达与部门履约',
-      '10 类 AI Capability 用量与降级追溯',
-      '全链路 audit_logs 审计与申诉重办审批',
-      '用户、部门、诉求分类与知识库治理审核',
-    ],
-  },
+const DEMO_ACCOUNTS: Record<DemoRoleKey, { label: string; username: string }> = {
+  citizen: { label: '市民', username: 'citizen_local' },
+  agent: { label: '坐席', username: 'agent_local' },
+  department: { label: '部门', username: 'department_local' },
+  admin: { label: '管理员', username: 'admin_local' },
 }
 
 export function LoginPage() {
@@ -118,8 +49,9 @@ export function LoginPage() {
   const modeTabRefs = useRef<Record<AuthMode, HTMLButtonElement | null>>({ login: null, register: null })
   const [searchParams] = useSearchParams()
   const demoParam = demoMode ? searchParams.get('demo') : null
-  const initialDemo = demoMode && demoParam && Object.hasOwn(ROLE_PROFILES, demoParam) ? demoParam as DemoRoleKey : null
-  const [activeRole, setActiveRole] = useState<DemoRoleKey>(initialDemo ?? 'agent')
+  const linkedAccount = demoMode && demoParam && Object.hasOwn(DEMO_ACCOUNTS, demoParam)
+    ? DEMO_ACCOUNTS[demoParam as DemoRoleKey] : null
+  const username = Form.useWatch('username', form)
   const { refresh } = useAuth()
   const nav = useNavigate()
   const location = useLocation()
@@ -129,11 +61,8 @@ export function LoginPage() {
   }, [])
 
   useEffect(() => {
-    if (demoMode && initialDemo) {
-      setActiveRole(initialDemo)
-      form.setFieldValue('username', ROLE_PROFILES[initialDemo].user)
-    }
-  }, [initialDemo, form])
+    if (linkedAccount) form.setFieldValue('username', linkedAccount.username)
+  }, [linkedAccount, form])
 
   const switchMode = (nextMode: AuthMode) => {
     if (mode === nextMode) return
@@ -212,14 +141,6 @@ export function LoginPage() {
     window.location.assign(`${oidc.authorization_endpoint}?${query}`)
   }
 
-  const selectDemoRole = (role: DemoRoleKey) => {
-    if (!demoMode) return
-    setActiveRole(role)
-    form.setFieldValue('username', ROLE_PROFILES[role].user)
-  }
-
-  const profile = demoMode ? ROLE_PROFILES[activeRole] : null
-
   return (
     <main className="login-shell">
       <div className="login-left">
@@ -228,11 +149,15 @@ export function LoginPage() {
             <BrandMark size={26} />
             <span>CivicEcho 倾听助手</span>
           </Link>
-          <Link className="login-home-link" to="/welcome">返回服务首页</Link>
+          <Link className="login-home-link" to="/welcome"><span aria-hidden="true">←</span> 返回服务首页</Link>
         </header>
 
         <section className="login-form-wrap" aria-labelledby="login-heading">
-          <div role="tablist" aria-label="账号入口切换" style={modeTabsStyle}>
+          <h1 id="login-heading">{mode === 'login' ? '登录倾听助手' : '注册市民账号'}</h1>
+          <p className="login-instruction">{mode === 'login'
+            ? '使用市民或工作人员账号登录。'
+            : '注册后可提交诉求、查询办理进度，并对答复作出评价。'}</p>
+          <div className="login-mode-tabs" role="tablist" aria-label="账号入口切换">
             <button
               id="auth-tab-login"
               ref={(el) => { modeTabRefs.current.login = el }}
@@ -241,7 +166,6 @@ export function LoginPage() {
               aria-selected={mode === 'login'}
               aria-controls="auth-panel-login"
               tabIndex={mode === 'login' ? 0 : -1}
-              style={modeTabStyle(mode === 'login')}
               onClick={() => switchMode('login')}
               onKeyDown={(event) => handleModeTabKeyDown(event, 'login')}
             >
@@ -255,7 +179,6 @@ export function LoginPage() {
               aria-selected={mode === 'register'}
               aria-controls="auth-panel-register"
               tabIndex={mode === 'register' ? 0 : -1}
-              style={modeTabStyle(mode === 'register')}
               onClick={() => switchMode('register')}
               onKeyDown={(event) => handleModeTabKeyDown(event, 'register')}
             >
@@ -265,8 +188,6 @@ export function LoginPage() {
 
           {mode === 'login' ? (
             <div id="auth-panel-login" role="tabpanel" aria-labelledby="auth-tab-login">
-              <h1 id="login-heading">登录倾听助手</h1>
-              <p className="login-instruction">使用已分配的账号进入对应角色工作台</p>
               {error && <Alert className="login-error" role="alert" showIcon type="error" title={error} />}
               <Form form={form} layout="vertical" size="large" onFinish={submit} requiredMark={false}>
                 <Form.Item label="用户名" name="username" rules={[{ required: true, message: '请输入用户名' }]}>
@@ -287,30 +208,25 @@ export function LoginPage() {
                 </>
               )}
 
-              {profile && <div className="login-demo-strip">
-                <div className="login-demo-head">
-                  <span>演示账号快捷填入用户名</span>
-                  <span className="workspace-reference">{profile.user}</span>
-                </div>
+              {demoMode && <details className="login-demo-strip">
+                <summary>填入演示账号</summary>
                 <div className="login-demo-buttons" role="group" aria-label="选择演示角色">
-                  {(Object.keys(ROLE_PROFILES) as DemoRoleKey[]).map((key) => (
+                  {Object.values(DEMO_ACCOUNTS).map(account => (
                     <button
-                      key={key}
+                      key={account.username}
                       type="button"
-                      className={`login-role-btn${activeRole === key ? ' active' : ''}`}
-                      aria-pressed={activeRole === key}
-                      onClick={() => selectDemoRole(key)}
+                      className="login-role-btn"
+                      aria-pressed={username === account.username}
+                      onClick={() => form.setFieldValue('username', account.username)}
                     >
-                      {ROLE_PROFILES[key].label}
+                      {account.label}
                     </button>
                   ))}
                 </div>
-              </div>}
+              </details>}
             </div>
           ) : (
             <div id="auth-panel-register" role="tabpanel" aria-labelledby="auth-tab-register">
-              <h1 id="login-heading">注册市民账号</h1>
-              <p className="login-instruction">注册后即可在线提交诉求、查看办理进度并参与满意度评价</p>
               {error && <Alert className="login-error" role="alert" showIcon type={registerDisabled ? 'warning' : 'error'} title={error} />}
               {!error && registerDisabled && (
                 <Alert
@@ -411,46 +327,20 @@ export function LoginPage() {
         </section>
 
         <footer className="login-foot">
-          <Link className="login-home-link" to="/chat">访客智能对话 →</Link>
+          <Link className="login-home-link" to="/chat">访客智能对话 <span aria-hidden="true">→</span></Link>
         </footer>
       </div>
 
-      <aside className="login-showcase" aria-hidden="true">
-        <div className="login-showcase-glow" />
-        {profile && <div className="login-showcase-top">
-          <span>AUTHORIZATION POLICY · RBAC</span>
-          <span><span className="ce-status-dot tone-ok" style={{ marginRight: 6 }} />Demo Environment</span>
-        </div>}
-
-        <div className="login-showcase-center">
-          {profile && <div className="login-policy-card">
-            <div className="login-policy-head">
-              <strong>{profile.title}</strong>
-              <span className="login-policy-route">{profile.route}</span>
-            </div>
-            <ul className="login-policy-list">
-              {profile.perms.map((perm) => (
-                <li key={perm}>
-                  <span className="ce-status-dot tone-ok" />
-                  <span>{perm}</span>
-                </li>
-              ))}
-            </ul>
-            <div className="login-policy-foot">
-              <span>account: {profile.user}</span>
-              <span>advisory_only: true</span>
-            </div>
-          </div>}
-          <p className="login-tagline">
-            克制、透明、可追溯的
-            <span>现代政务诉求协同底座。</span>
-          </p>
+      <aside className="login-service" aria-labelledby="login-service-title">
+        <div className="login-service-copy">
+          <h2 id="login-service-title">市民诉求服务平台</h2>
+          <p>反映路灯故障、道路积水等身边问题，也可查阅办事政策原文。</p>
+          <ol className="login-service-steps" aria-label="诉求办理流程">
+            <li><strong>提交诉求</strong><span>说明地点与现场情况</span></li>
+            <li><strong>受理办理</strong><span>坐席受理，责任部门跟进</span></li>
+            <li><strong>答复评价</strong><span>查看办理结果，评价或申诉</span></li>
+          </ol>
         </div>
-
-        {profile && <div className="login-showcase-bottom">
-          <span>CivicEcho Design System</span>
-          <span>Backend-Enforced Permissions</span>
-        </div>}
       </aside>
     </main>
   )

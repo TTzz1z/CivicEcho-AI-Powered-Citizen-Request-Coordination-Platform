@@ -295,6 +295,9 @@ test('生产构建首页、登录与访客入口无演示文案，保留市民�
     await expect(page.locator('body')).not.toContainText(/演示|admin_local|agent_local|department_local|citizen_local/)
   }
   await page.goto(new URL('/login', productionUrl).toString())
+  const services = page.getByRole('complementary', { name: '市民诉求服务平台' })
+  await expect(services.getByRole('listitem')).toHaveCount(3)
+  await expect(services.getByText('受理办理', { exact: true })).toBeVisible()
   await page.getByRole('tab', { name: '市民注册', exact: true }).click()
   await expect(page.getByRole('heading', { name: '注册市民账号' })).toBeVisible()
   await expect(page.getByRole('button', { name: '注册并登录' })).toBeEnabled()

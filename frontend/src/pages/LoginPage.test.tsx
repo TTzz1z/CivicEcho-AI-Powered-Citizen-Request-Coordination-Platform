@@ -8,6 +8,7 @@ import { renderApp } from '../test/render'
 import { LoginPage } from './LoginPage'
 
 const mockRefresh = vi.fn()
+const buildMode = vi.hoisted(() => ({ demoMode: false }))
 
 vi.mock('../auth/AuthContext', () => ({
   useAuth: () => ({ refresh: mockRefresh, user: null }),
@@ -19,12 +20,13 @@ vi.mock('../api/auth', () => ({
 vi.mock('../api/intelligence', () => ({
   getOidcConfig: vi.fn().mockResolvedValue({ enabled: false }),
 }))
-vi.mock('../demoMode', () => ({ demoMode: false }))
+vi.mock('../demoMode', () => buildMode)
 
 const mockedRegister = vi.mocked(register)
 
 describe('LoginPage', () => {
   beforeEach(() => {
+    buildMode.demoMode = false
     vi.clearAllMocks()
   })
 
@@ -40,13 +42,33 @@ describe('LoginPage', () => {
     const user = userEvent.setup()
     renderApp(<MemoryRouter initialEntries={['/login?demo=admin']}><LoginPage /></MemoryRouter>)
     expect(screen.getByLabelText('用户名')).toHaveValue('')
-    expect(screen.queryByText('演示账号快捷填入用户名')).not.toBeInTheDocument()
+    expect(screen.queryByText('填入演示账号')).not.toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: '市民诉求服务平台' })).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: '诉求办理流程' }).children).toHaveLength(3)
 
     const registerTab = screen.getByRole('tab', { name: '市民注册' })
     expect(registerTab).toBeInTheDocument()
     await user.click(registerTab)
     expect(screen.getByRole('heading', { name: '注册市民账号' })).toBeInTheDocument()
     expect(screen.getByText('至少 8 位，且须同时包含字母和数字')).toBeInTheDocument()
+  })
+
+  it('prefills a linked demo username and only selects another account on request', async () => {
+    buildMode.demoMode = true
+    const user = userEvent.setup()
+    renderApp(<MemoryRouter initialEntries={['/login?demo=agent']}><LoginPage /></MemoryRouter>)
+    const username = screen.getByLabelText('用户名')
+    expect(username).toHaveValue('agent_local')
+    const summary = screen.getByText('填入演示账号')
+    expect(summary.closest('details')).not.toHaveAttribute('open')
+    await user.click(summary)
+    expect(screen.getByRole('button', { name: '坐席' })).toHaveAttribute('aria-pressed', 'true')
+    const citizen = screen.getByRole('button', { name: '市民' })
+    await user.click(citizen)
+    expect(username).toHaveValue('citizen_local')
+    expect(screen.getByLabelText('密码')).toHaveValue('')
+    await user.clear(username)
+    expect(citizen).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('validates citizen registration fields including strong password and confirmation', async () => {

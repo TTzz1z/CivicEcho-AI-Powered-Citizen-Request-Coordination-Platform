@@ -302,3 +302,20 @@ test('生产构建首页、登录与访客入口无演示文案，保留市民�
   await expect(page.getByRole('heading', { name: '注册市民账号' })).toBeVisible()
   await expect(page.getByRole('button', { name: '注册并登录' })).toBeEnabled()
 })
+
+test('生产构建从全平台治理统计进入观察期台账', async ({ page }) => {
+  test.skip(!productionUrl, '需要生产构建入口')
+  const exampleRequests: string[] = []
+  page.on('request', req => {
+    if (new URL(req.url()).pathname.endsWith('/initiatives/showcase')) exampleRequests.push(req.url())
+  })
+  await page.goto(new URL('/login', productionUrl).toString())
+  await page.getByLabel('用户名', { exact: true }).fill('admin_local')
+  await page.getByLabel('密码', { exact: true }).fill(password)
+  await page.getByRole('button', { name: '安全登录' }).click()
+  const panel = page.getByRole('region', { name: '专项治理' })
+  await expect(panel.getByText(/共 \d+ 项/)).toBeVisible()
+  await panel.getByRole('link', { name: /^观察中/ }).click()
+  await expect(page.getByRole('combobox', { name: '治理进度' })).toHaveValue('observing')
+  expect(exampleRequests).toEqual([])
+})

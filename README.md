@@ -4,11 +4,11 @@ CivicEcho（AI-Powered Citizen Request Coordination Platform）是一个面向�
 
 AI 提供带来源引用的政策答复、工单草稿和办件建议（全程 `advisory_only=true`），工单的受理、派发、复核与办结严格由有权限的人员人工确认。
 
-## 柳溪巷的两轮积水治理
+## 业务实例 · 柳溪巷的两轮积水治理
 
 两位居民报告同一处积水。一位关心轮椅能否通行，另一位关心楼栋入口。坐席把两张工单关联到同一事件，部门共享勘查结果，再分别答复两位居民。
 
-第一次清掏后，三天观察期内坡道又积水一次。第二轮调整截水沟坡度、增加防回流挡片，接下来的三天记录为零次复发。管理员从「运营总览」进入两轮对照，可点开对应事件，也可单独核查结项后新发生的事件。以下截图取自本地合成案例。[四角色演示步骤](docs/DEMO.md)
+第一次清掏后，三天观察期内坡道又积水一次。第二轮调整截水沟坡度、增加防回流挡片，接下来的三天记录为零次复发。管理员从「运营总览」查看全平台专项进度，点击「已结项」，在台账中打开这条记录，即可对照两轮复查、追溯对应事件。以下截图取自本地合成案例。[四角色演示步骤](docs/DEMO.md)
 
 ![柳溪巷两轮复查，第一轮记录一次复发，第二轮三天观察期内为零](docs/images/workspace/governance-reviews-desktop.png)
 
@@ -17,8 +17,8 @@ AI 提供带来源引用的政策答复、工单草稿和办件建议（全程 `
 | 维度 | 实测结果 | 详细证据 |
 | --- | --- | --- |
 | 数据库与迁移 | PostgreSQL 16 + `pgvector` HNSW + `pg_trgm` GIN，Alembic **`0039 (head)`**（无模型漂移） | [数据库设计](docs/database-design.md) |
-| 后端回归与静态门禁 | 隔离 PostgreSQL 上 pytest **330 项通过**。Ruff 通过，`alembic check` 无差异 | [后端工作流与验收](docs/BACKEND_WORKFLOW.md) |
-| 前端回归 | TypeScript 类型检查通过，Vitest **148 项通过**，本地 Chromium 全量 **80 项通过**。其中默认冒烟 **17 项**，涵盖主办改派、部门统计下钻、政策按生效时间交接和柳溪巷两轮治理 | [浏览器验收](docs/TEST_READY.md) · [测试说明](docs/TESTING.md) |
+| 后端回归与静态门禁 | 隔离 PostgreSQL 上 pytest **331 项通过**。Ruff 通过，`alembic check` 无差异 | [后端工作流与验收](docs/BACKEND_WORKFLOW.md) |
+| 前端回归 | TypeScript 类型检查通过，Vitest **150 项通过**，本地 Chromium 全量 **81 项通过**。其中默认冒烟 **17 项**，涵盖主办改派、部门统计下钻、政策生效交接和治理专项复查 | [浏览器验收](docs/TEST_READY.md) · [测试说明](docs/TESTING.md) |
 | 知识库评测 | 此前的 20 道合成政策题离线回放全部完成，引用正确 **20/20**、平均引用精度 **0.76**、事实关键词覆盖 **6/20**。该批次没有人工忠实度评分。另有 15 题真模型评测和 99 题离线回放记录 | [政策核对包](backend/evaluation/policy_review_20.md) · [历史 RAG 评测](docs/RAG_EVALUATION.md) |
 | 容量与准生产演练 | 1,200 工单 / 1,200 分块 1,200 次采样全 200（单并发 p95 **11.5–37.0 ms**）；7 服务隔离生产栈（Caddy + SeaweedFS + ClamAV）HTTPS、`/docs` 404、EICAR 422 拦截及损坏备份拦截恢复全通过 | [容量基线](docs/PERFORMANCE_BASELINE.md) · [生产演练](docs/PRODUCTION_ACCEPTANCE.md) |
 
@@ -37,7 +37,7 @@ AI 提供带来源引用的政策答复、工单草稿和办件建议（全程 `
 
 | 市民流式政策咨询（安全 Markdown 渲染） | 管理员可交互运营驾驶舱 |
 | --- | --- |
-| ![政策问答逐段输出并展示引用来源](docs/images/workspace/citizen-chat-1440.png) | ![运营总览展示 14 天登记趋势、状态聚焦与 AI 效能](docs/images/workspace/admin-dashboard-1440.png) |
+| ![政策问答逐段输出并展示引用来源](docs/images/workspace/citizen-chat-1440.png) | ![运营总览展示工单时限、全平台专项进度和到期复查入口](docs/images/workspace/admin-dashboard-1440.png) |
 
 更多界面：[桌面登录页](docs/images/workspace/login-desktop.jpg) · [桌面工单草稿](docs/images/workspace/citizen-intake-1440.png) · [移动端草稿](docs/images/workspace/citizen-draft-390.png) · [工单生命周期](docs/images/workspace/citizen-lifecycle-1440.png) · [分栏通知中心](docs/images/workspace/citizen-notifications-1440.png) · [回访与申诉进度](docs/images/workspace/citizen-aftercare-1440.png) · [坐席分诊](docs/images/workspace/agent-triage-1440.png) · [坐席批量派发](docs/images/workspace/agent-batch-1440.png) · [部门队列](docs/images/workspace/department-queue-1440.png) · [部门办理结果](docs/images/workspace/department-result-1440.png) · [部门 PDF 预览](docs/images/workspace/department-pdf-1440.png) · [公文打印归档](docs/images/workspace/ticket-print-960.png) · [审计台账](docs/images/workspace/admin-audit-1440.png)
 

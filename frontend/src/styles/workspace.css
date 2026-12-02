@@ -1163,6 +1163,19 @@ button.chat-history-delete { border: 0; padding: 0; background: transparent; cur
 /* ==================== Admin Ops Dashboard (Vercel Shared-Border KPI Strip) ==================== */
 .ops-page { container-type: inline-size; }
 
+.ops-sla-history { margin: -8px 0 18px; color: var(--ce-tertiary); font-size: 12px; }
+.initiative-filter { display: inline-flex; align-items: center; gap: 8px; color: var(--ce-muted); font-size: 13px; }
+.initiative-filter select {
+  padding: 4px 6px;
+  min-height: 32px;
+  border: 1px solid var(--ce-line-strong);
+  border-radius: var(--ce-radius-sm);
+  background: var(--ce-paper);
+  color: var(--ce-ink-2);
+  font: inherit;
+}
+.initiative-filter select:focus-visible { outline: 2px solid var(--ce-focus); outline-offset: 2px; }
+
 .ops-metrics {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));

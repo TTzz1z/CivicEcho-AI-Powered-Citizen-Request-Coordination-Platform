@@ -6,10 +6,9 @@ import type { EChartsOption } from 'echarts'
 import dayjs from 'dayjs'
 import { Link, useNavigate } from 'react-router-dom'
 import { getDashboard } from '../api/admin'
-import { getGovernanceShowcase, getInitiative } from '../api/initiatives'
-import { demoMode } from '../demoMode'
 import { getAiUsageStats } from '../api/aiUsage'
 import { ChartPanel } from '../components/ChartPanel'
+import { GovernanceOverview } from '../components/GovernanceOverview'
 import { OperationsTrend } from '../components/OperationsTrend'
 import { PageHeader } from '../components/PageHeader'
 import { TicketStatusTag } from '../components/TicketStatusTag'
@@ -70,8 +69,6 @@ export function DashboardPage() {
     retry: false,
     staleTime: 60_000,
   })
-  const showcase = useQuery({ queryKey: ['governance-showcase'], queryFn: getGovernanceShowcase, enabled: demoMode, retry: false })
-  const governance = useQuery({ queryKey: ['initiative', showcase.data?.id], queryFn: () => getInitiative(showcase.data!.id), enabled: demoMode && !!showcase.data, retry: false })
   const data = query.data
   const reducedMotion = typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
@@ -131,17 +128,6 @@ export function DashboardPage() {
     {!data ? query.isError ? <WorkspaceError error={query.error} fallback="运营数据加载失败。" retry={() => void query.refetch()} />
       : <Card className="surface"><WorkspaceLoading label="加载运营数据" /></Card> : <>
       {query.isError && <WorkspaceError error={query.error} fallback="刷新失败，暂时展示上一次加载的数据。" retry={() => void query.refetch()} />}
-      {governance.data?.rounds && governance.data.rounds.length > 1 && <Card className="surface" title={governance.data.title} style={{ marginBottom: 16 }}
-        extra={<Link to="/admin/initiatives?showcase=1">查看治理详情 <ArrowRightOutlined aria-hidden /></Link>}>
-        <p>人工复查快照 · {governance.data.place_key} · {governance.data.department_name || '责任部门'}</p>
-        <Space size="large" wrap>
-          {governance.data.rounds.map(round => round.baseline && round.follow_up && <div key={round.number}>
-            <strong>第 {round.number} 轮</strong><br />
-            基线 {dayjs(round.baseline.end).diff(dayjs(round.baseline.start), 'hour', true) / 24} 天：{round.baseline.reports} 条申报、{round.baseline.incidents} 个事件、{round.baseline.recurrences} 个复发<br />
-            实施后 {dayjs(round.follow_up.end).diff(dayjs(round.follow_up.start), 'hour', true) / 24} 天：{round.follow_up.reports} 条申报、{round.follow_up.incidents} 个事件、{round.follow_up.recurrences} 个复发
-          </div>)}
-        </Space>
-      </Card>}
       <section className="ops-metrics" aria-label="运营指标">
         {data.metrics.map((metric) => {
           const Icon = metricIcons[metric.key as keyof typeof metricIcons] ?? ClockCircleOutlined
@@ -157,7 +143,8 @@ export function DashboardPage() {
           </article>
         })}
       </section>
-      {data.sla_history && <p>历史超时办结：{data.sla_history.completed_late} 件工单（按工单去重，含重新办理的工单）</p>}
+      {data.sla_history && <p className="ops-sla-history">历史超时办结：{data.sla_history.completed_late} 件工单（按工单去重，含重新办理的工单）</p>}
+      <GovernanceOverview counts={data.initiative_counts} />
       <section className="ops-ai-strip surface" aria-label="AI 辅助效能概况">
         <div className="ops-ai-strip-head">
           <Space size={8} wrap>

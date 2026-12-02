@@ -11,10 +11,17 @@ async function login(page: import('@playwright/test').Page, username: string, pa
 }
 
 test('柳溪巷两轮快照与结项后核查按角色展示', async ({ page, request }) => {
+  const caseLookups: string[] = []
+  page.on('request', req => { if (new URL(req.url()).pathname.startsWith('/api/v1/initiatives')) caseLookups.push(req.url()) })
   await login(page, 'admin_local', '/admin/dashboard')
-  await expect(page.getByText('柳溪巷雨后积水治理')).toBeVisible()
-  await expect(page.getByText(/基线 3 天：2 条申报、1 个事件/)).toHaveCount(2)
-  await page.getByRole('link', { name: '查看治理详情' }).click()
+  const panel = page.getByRole('region', { name: '专项治理' })
+  await expect(panel.getByRole('link', { name: '查看专项台账' })).toBeVisible()
+  await expect(panel.getByText(/柳溪巷/)).toHaveCount(0)
+  expect(caseLookups).toEqual([])
+  await panel.getByRole('link', { name: /^已结项/ }).click()
+  await expect(page).toHaveURL(/\/admin\/initiatives\?stage=closed/)
+  await expect(page.getByRole('combobox', { name: '治理进度' })).toHaveValue('closed')
+  await page.getByRole('button', { name: '柳溪巷雨后积水治理', exact: true }).click()
   await expect(page.getByText('历轮复查对照')).toBeVisible()
   await expect(page.getByText(/人工复查结论：观察期内坡道再次积水一次/)).toBeVisible()
   await expect(page.getByText(/人工复查结论：三天观察期内没有新增积水事件/)).toBeVisible()
@@ -28,7 +35,7 @@ test('柳溪巷两轮快照与结项后核查按角色展示', async ({ page, re
 
   const departmentPage = await page.context().newPage()
   await login(departmentPage, 'department_local', '/department/initiatives')
-  await departmentPage.getByRole('button', { name: '查看柳溪巷雨后积水治理' }).click()
+  await departmentPage.getByRole('button', { name: '柳溪巷雨后积水治理', exact: true }).click()
   await expect(departmentPage.getByText('历轮复查对照')).toBeVisible()
   await departmentPage.getByRole('button', { name: '查看第 1 轮观察事件' }).click()
   await departmentPage.getByRole('link', { name: '暴雨后坡道再次积水' }).click()

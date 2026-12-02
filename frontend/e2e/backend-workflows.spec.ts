@@ -224,7 +224,7 @@ test('治理专项由管理员启动、责任部门实施并在观察期后保�
   const owner = await call<Operator>(request, '/auth/me', staff)
   const category = (await call<Category[]>(request, '/categories', agent)).find(item => item.code === 'CSGL-GGSS-LD')!
   const label = randomUUID().slice(0, 8)
-  const title = '排水治理复查 ' + label
+  const title = '夜间路灯照明治理 ' + label
   const eventTitle = '基线事件 ' + label
   const location = '治理观察点 ' + label
   const past = Date.now() - 60_000
@@ -238,7 +238,10 @@ test('治理专项由管理员启动、责任部门实施并在观察期后保�
   })
   const initiativePath = '/initiatives/' + initiative.id
 
-  await login(page, 'admin_local', '/admin/initiatives')
+  await login(page, 'admin_local', '/admin/dashboard')
+  const overview = page.getByRole('region', { name: '专项治理' })
+  await overview.getByRole('link', { name: /^待启动 [1-9]\d* 项$/ }).click()
+  await expect(page.getByRole('combobox', { name: '治理进度' })).toHaveValue('draft')
   await page.getByRole('button', { name: title, exact: true }).click()
   await expect(page.getByText(eventTitle, { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '纳入事件' }).click()
@@ -258,13 +261,19 @@ test('治理专项由管理员启动、责任部门实施并在观察期后保�
   await page.getByRole('button', { name: title, exact: true }).click()
   await page.getByRole('button', { name: '登记措施' }).click()
   const implement = page.getByRole('dialog', { name: '登记措施' })
-  await implement.getByLabel('治理措施').fill('清理排水口并设置定期巡查')
+  await implement.getByLabel('治理措施').fill('更换故障灯具并检查供电')
   await implement.getByLabel('操作说明').fill('责任人登记现场实施结果')
   await implement.getByRole('button', { name: /^确\s*定$/ }).click()
   await expect(implement).toBeHidden()
   await expect(page.getByText(/完整观察窗口结束后可复查/)).toBeVisible()
 
-  await login(page, 'admin_local', '/admin/initiatives')
+  await expect.poll(async () => {
+    const due = await call<{ items: { id: string }[] }>(request, '/initiatives?stage=review_due', admin)
+    return due.items.some(item => item.id === initiative.id)
+  }, { timeout: 15_000 }).toBe(true)
+  await login(page, 'admin_local', '/admin/dashboard')
+  await overview.getByRole('link', { name: /^到期复查 [1-9]\d* 项$/ }).click()
+  await expect(page.getByRole('combobox', { name: '治理进度' })).toHaveValue('review_due')
   await page.getByRole('button', { name: title, exact: true }).click()
   const review = page.getByRole('button', { name: '保存复查', exact: true })
   await expect(review).toBeEnabled({ timeout: 15_000 })
@@ -277,7 +286,7 @@ test('治理专项由管理员启动、责任部门实施并在观察期后保�
   await expect(finish).toBeHidden()
   await page.getByRole('button', { name: '登记措施' }).click()
   const secondMeasure = page.getByRole('dialog', { name: '登记措施' })
-  await secondMeasure.getByLabel('治理措施').fill('第二轮增加雨季巡查')
+  await secondMeasure.getByLabel('治理措施').fill('第二轮增加夜间照明巡查')
   await secondMeasure.getByLabel('操作说明').fill('继续落实治理措施')
   await secondMeasure.getByRole('button', { name: /^确\s*定$/ }).click()
   await expect(secondMeasure).toBeHidden()
@@ -290,12 +299,12 @@ test('治理专项由管理员启动、责任部门实施并在观察期后保�
   await expect(page.getByText(/复查快照/).first()).toBeVisible()
   await page.getByLabel('选择治理轮次').click()
   await page.getByRole('option', { name: /第 1 轮/ }).click()
-  await expect(page.getByText('措施：清理排水口并设置定期巡查').last()).toBeVisible()
+  await expect(page.getByText('措施：更换故障灯具并检查供电').last()).toBeVisible()
   await expect(page.getByText('结论：复查窗口内无新增独立事件，保持定期巡查', { exact: true })).toBeVisible()
   await expect(page.getByText(eventTitle, { exact: true })).toBeVisible()
   await page.getByLabel('选择治理轮次').click()
   await page.getByRole('option', { name: /第 2 轮/ }).click()
-  await expect(page.getByText('措施：第二轮增加雨季巡查').last()).toBeVisible()
+  await expect(page.getByText('措施：第二轮增加夜间照明巡查').last()).toBeVisible()
   await expect(page.getByText('结论：第二轮复查继续保持巡查', { exact: true })).toBeVisible()
   await expect(page.getByText(eventTitle, { exact: true })).toBeVisible()
   await page.setViewportSize({ width: 390, height: 780 })

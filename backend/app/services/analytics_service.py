@@ -27,6 +27,7 @@ class AnalyticsService:
         intake = self.analytics.daily_intake(first_day, today + timedelta(days=1), timezone_name)
         days = [first_day + timedelta(days=offset) for offset in range(14)]
         return DashboardData(
+            initiative_counts=self.analytics.initiative_counts(),
             sla_history=self.analytics.sla_history(),
             metrics=[
                 DashboardMetric(key="total", label="工单总数", value=total),

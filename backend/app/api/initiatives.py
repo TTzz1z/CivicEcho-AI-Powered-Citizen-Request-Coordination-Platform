@@ -12,8 +12,9 @@ from ..authorization import AuthorizationPolicy, Principal
 from ..database import get_db
 from ..errors import BusinessError, PermissionDenied, VersionConflict
 from ..models import CategoryModel, DepartmentModel, IncidentModel, InitiativeIncidentModel, InitiativeModel, InitiativeRoundModel, InitiativeLegacyReviewModel, UserModel
+from ..repositories.analytics import initiative_stage
 from ..repositories.identity import AuditRepository
-from ..schemas import SuccessResponse
+from ..schemas import InitiativeStage, SuccessResponse
 from ..services.incidents import IncidentService, place_key
 from ..services.initiative_statistics import MEASURE_VERSION, capture_windows, window_statistics
 from .dependencies import get_user_principal
@@ -133,16 +134,23 @@ def _round_view(db, principal, round):
 @router.get("")
 def list_initiatives(
     page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+    stage: InitiativeStage | None = None,
     db: Session = Depends(get_db), principal: Principal = Depends(get_user_principal),
 ):
     AuthorizationPolicy.require_roles(principal, "admin", "department_staff")
-    query = select(InitiativeModel)
+    stage_column = initiative_stage()
+    query = select(InitiativeModel, stage_column)
     if principal.role == "department_staff":
         query = query.where(InitiativeModel.department_id == principal.department_id)
+    if stage is not None:
+        query = query.where(stage_column == stage)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
-    rows = db.scalars(query.order_by(InitiativeModel.created_at.desc(), InitiativeModel.id)
-                     .offset((page - 1) * page_size).limit(page_size))
-    return SuccessResponse(data={"items": [_view(row, principal) for row in rows], "page": page, "page_size": page_size, "total": total})
+    if stage == "review_due":
+        query = query.order_by(InitiativeModel.review_due_at)
+    rows = db.execute(query.order_by(InitiativeModel.created_at.desc(), InitiativeModel.id)
+                      .offset((page - 1) * page_size).limit(page_size))
+    items = [{**_view(row, principal), "stage": current_stage} for row, current_stage in rows]
+    return SuccessResponse(data={"items": items, "page": page, "page_size": page_size, "total": total})
 
 
 @router.get("/showcase")

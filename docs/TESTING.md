@@ -4,6 +4,10 @@
 
 默认 Chromium 冒烟覆盖主办改派、部门时限统计下钻、政策生效交接、共同处置、柳溪巷两轮治理和政策 PDF 原文预览。Windows 本机使用已安装的 Chrome 时，可在运行 `scripts/run-e2e.ps1 -Suite smoke` 前设置 `$env:E2E_CHROMIUM_CHANNEL='chrome'`。四角色场景与权限边界见[后端工作流](BACKEND_WORKFLOW.md)。
 
+## 2026-12-02 专项治理概览
+
+独立 PostgreSQL 和对象存储加载了合成知识题库及业务数据，pytest **331/331**，Alembic `0039` 无模型差异，Ruff 通过。数据库用例验证复查时间的等号边界、超过一页的数据和部门访问范围。前端类型检查通过，Vitest **150/150**，隔离 Chromium **81/81**。正式构建和演示构建均能从进度数字进入同一统计口径的专项台账。[浏览器验收](TEST_READY.md)
+
 ## 本地回归（2026-11-30）
 
 - 隔离 PostgreSQL 与对象存储环境中，全量 pytest **330 项通过，0 跳过**。Ruff 通过，Alembic 为 `0039 (head)`，模型无漂移。

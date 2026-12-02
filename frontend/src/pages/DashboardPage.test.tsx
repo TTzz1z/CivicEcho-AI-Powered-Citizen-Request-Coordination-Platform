@@ -1,10 +1,9 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getDashboard } from '../api/admin'
 import { getAiUsageStats } from '../api/aiUsage'
-import { getGovernanceShowcase, getInitiative } from '../api/initiatives'
 import { renderApp } from '../test/render'
 import type { Dashboard } from '../types'
 import { DashboardPage } from './DashboardPage'
@@ -25,8 +24,6 @@ vi.mock('../api/aiUsage', async () => {
   }
 })
 
-vi.mock('../api/initiatives', () => ({ getGovernanceShowcase: vi.fn(), getInitiative: vi.fn() }))
-
 vi.mock('../components/ChartPanel', () => ({
   ChartPanel: ({ label, onItemClick }: { label: string; onItemClick?: (p: { name?: string }) => void }) => (
     <button
@@ -40,6 +37,7 @@ vi.mock('../components/ChartPanel', () => ({
 }))
 
 const sampleDashboard: Dashboard = {
+  initiative_counts: { draft: 1, active: 8, observing: 3, review_due: 2, closed: 20 },
   sla_history: { paused: 1, completed_late: 3 },
   metrics: [
     { key: 'total', label: '工单总数', value: 18, unit: '件', has_samples: true },
@@ -101,7 +99,6 @@ function TicketsTargetEcho() {
 describe('DashboardPage interactive cockpit', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(getGovernanceShowcase).mockResolvedValue(null)
     vi.mocked(getDashboard).mockResolvedValue(sampleDashboard)
     vi.mocked(getAiUsageStats).mockResolvedValue({
       total_calls: 120,
@@ -128,17 +125,28 @@ describe('DashboardPage interactive cockpit', () => {
     })
   })
 
-  it('opens a data-backed governance comparison from the dashboard', async () => {
-    vi.mocked(getGovernanceShowcase).mockResolvedValue({ id: 'case-1', title: '示例治理' })
-    const baseline = { start: '2026-01-01T00:00:00Z', end: '2026-01-04T00:00:00Z', reports: 2, incidents: 1, recurrences: 0 }
-    vi.mocked(getInitiative).mockResolvedValue({ title: '示例治理', place_key: '示例地点', department_name: '责任部门', rounds: [
-      { number: 1, baseline, follow_up: { ...baseline, incidents: 1, recurrences: 1 } },
-      { number: 2, baseline, follow_up: { ...baseline, incidents: 0, recurrences: 0 } },
-    ] } as never)
+  it('links platform-wide counts to the corresponding queues and ledger', async () => {
     renderApp(<MemoryRouter initialEntries={['/admin/dashboard']}><DashboardPage /></MemoryRouter>)
-    expect(await screen.findByText('示例治理')).toBeInTheDocument()
-    expect(screen.getAllByText(/基线 3 天：2 条申报、1 个事件/)).toHaveLength(2)
-    expect(screen.getByRole('link', { name: /查看治理详情/ })).toHaveAttribute('href', '/admin/initiatives?showcase=1')
+    await screen.findByText('共 34 项', {}, { timeout: 5000 })
+    const panel = within(screen.getByRole('region', { name: '专项治理' }))
+    for (const [name, stage] of [['到期复查 2 项', 'review_due'], ['待启动 1 项', 'draft'], ['实施中 8 项', 'active'],
+      ['观察中 3 项', 'observing'], ['已结项 20 项', 'closed']]) {
+      expect(panel.getByRole('link', { name })).toHaveAttribute('href', '/admin/initiatives?stage=' + stage)
+    }
+    expect(panel.getByRole('link', { name: '查看专项台账' })).toHaveAttribute('href', '/admin/initiatives')
+    expect(screen.queryByText(/柳溪巷/)).not.toBeInTheDocument()
+  })
+
+  it('distinguishes an empty ledger from unavailable aggregate data', async () => {
+    vi.mocked(getDashboard).mockResolvedValue({ ...sampleDashboard, initiative_counts: { draft: 0, active: 0, observing: 0, review_due: 0, closed: 0 } })
+    const { unmount } = renderApp(<MemoryRouter><DashboardPage /></MemoryRouter>)
+    expect(await screen.findByText('共 0 项', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByText('当前没有到期专项')).toBeInTheDocument()
+    unmount()
+    vi.mocked(getDashboard).mockResolvedValue({ ...sampleDashboard, initiative_counts: undefined })
+    renderApp(<MemoryRouter><DashboardPage /></MemoryRouter>)
+    expect(await screen.findByText('专项统计暂不可用，可进入台账查看。', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.queryByText('共 0 项')).not.toBeInTheDocument()
   })
 
   it('renders donut center summary, AI efficacy strip, and drills down on status / type / department click', async () => {

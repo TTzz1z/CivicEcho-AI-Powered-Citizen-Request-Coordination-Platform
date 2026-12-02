@@ -1,5 +1,6 @@
 import { api } from './client'
 import type { ApiSuccess } from '../types'
+import type { InitiativeStage } from '../utils/initiativeStage'
 export interface InitiativeStats {
   start: string
   end: string
@@ -28,6 +29,7 @@ export interface Initiative {
   department_id: number
   owner_user_id: number
   status: 'draft' | 'active' | 'awaiting_review' | 'closed'
+  stage?: InitiativeStage
   version: number
   baseline_start: string
   baseline_end: string
@@ -73,8 +75,8 @@ export interface InitiativeCreate {
   review_due_at: string
 }
 export type InitiativeWindow = 'baseline' | 'follow_up' | 'linked'
-export async function listInitiatives(page = 1) {
-  return (await api.get<ApiSuccess<Page<Initiative>>>('/initiatives', { params: { page, page_size: 20 } }))
+export async function listInitiatives(page = 1, stage?: InitiativeStage) {
+  return (await api.get<ApiSuccess<Page<Initiative>>>('/initiatives', { params: { page, page_size: 20, stage } }))
     .data.data
 }
 export async function getInitiative(id: string) {

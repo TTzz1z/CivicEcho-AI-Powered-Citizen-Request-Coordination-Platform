@@ -41,6 +41,7 @@ import {
 import { ErrorState } from '../components/ErrorState'
 import { PageHeader } from '../components/PageHeader'
 import { WorkspaceTableRegion } from '../components/WorkspaceTableRegion'
+import { initiativeStageLabels, readInitiativeStage, type InitiativeStage } from '../utils/initiativeStage'
 type CreateValues = {
   title: string
   location: string
@@ -95,11 +96,14 @@ function Stats({ title, stats }: { title: string; stats?: InitiativeStats | null
 export function InitiativesPage() {
   const evidenceRegion = useRef<HTMLDivElement>(null)
   const { user } = useAuth()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const admin = user?.role === 'admin'
   const qc = useQueryClient()
   const { message } = App.useApp()
-  const [page, setPage] = useState(1)
+  const stage = readInitiativeStage(searchParams.get('stage'))
+  const requestedPage = Number(searchParams.get('page') || 1)
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
+  const openShowcase = demoMode && searchParams.get('showcase') === '1'
   const [selected, setSelected] = useState<string>()
   const [window, setWindow] = useState<InitiativeWindow>('baseline')
   const [incidentPage, setIncidentPage] = useState(1)
@@ -114,13 +118,13 @@ export function InitiativesPage() {
   const [actionForm] = Form.useForm<ActionValues>()
   const departmentId = Form.useWatch('department_id', createForm)
   const list = useQuery({
-    queryKey: ['initiatives', page],
-    queryFn: () => listInitiatives(page),
+    queryKey: ['initiatives', user?.id, stage, page],
+    queryFn: () => listInitiatives(page, stage),
     enabled: !!user && (admin || user.role === 'department_staff'),
   })
   const showcase = useQuery({
     queryKey: ['governance-showcase'], queryFn: getGovernanceShowcase,
-    enabled: demoMode && !!user && (admin || user.role === 'department_staff'), retry: false,
+    enabled: openShowcase && !!user && (admin || user.role === 'department_staff'), retry: false,
   })
   const check = useQuery({
     queryKey: ['post-closure-check', selected, checkPage],
@@ -128,8 +132,8 @@ export function InitiativesPage() {
     enabled: !!selected && checkRequested, staleTime: 0,
   })
   useEffect(() => {
-    if (searchParams.get('showcase') === '1' && showcase.data) setSelected(showcase.data.id)
-  }, [searchParams, showcase.data])
+    if (openShowcase && showcase.data) setSelected(showcase.data.id)
+  }, [openShowcase, showcase.data])
   const detail = useQuery({
     queryKey: ['initiative', selected],
     queryFn: () => getInitiative(selected!),
@@ -151,6 +155,7 @@ export function InitiativesPage() {
   })
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['initiatives'] })
+    void qc.invalidateQueries({ queryKey: ['admin', 'dashboard'] })
     void qc.invalidateQueries({ queryKey: ['initiative', selected] })
     void qc.invalidateQueries({ queryKey: ['initiative-incidents', selected] })
   }
@@ -202,6 +207,15 @@ export function InitiativesPage() {
     setApiError('')
     setAction(next)
   }
+  function updateList(nextStage: InitiativeStage | undefined, nextPage = 1) {
+    const params = new URLSearchParams(searchParams)
+    params.delete('showcase')
+    if (nextStage) params.set('stage', nextStage)
+    else params.delete('stage')
+    if (nextPage > 1) params.set('page', String(nextPage))
+    else params.delete('page')
+    setSearchParams(params)
+  }
   const row = detail.data
   return (
     <>
@@ -224,26 +238,25 @@ export function InitiativesPage() {
           )
         }
       />
-      {showcase.data && <Card className="surface" title="治理案例" style={{ marginBottom: 16 }}>
-        <Space direction="vertical" align="start">
-          <Typography.Text>查看两轮措施与复查快照，并按当前授权核对结项后的事件。</Typography.Text>
-          <Button type="primary" onClick={() => { setSelected(showcase.data!.id); setRoundNumber(undefined); setWindow('baseline'); setIncidentPage(1); setCheckRequested(false); setCheckPage(1) }}>
-            查看{showcase.data.title}
-          </Button>
-        </Space>
-      </Card>}
-      <Card className="surface" styles={{ body: { padding: 0 } }}>
+      <Card className="surface" title="专项台账" styles={{ body: { padding: 0 } }}
+        extra={<label className="initiative-filter">治理进度
+          <select value={stage || ''} onChange={event => updateList(readInitiativeStage(event.target.value))}>
+            <option value="">全部进度</option>
+            {Object.entries(initiativeStageLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>}>
         <WorkspaceTableRegion label="治理专项列表">
           <Table
             rowKey="id"
             loading={list.isLoading}
             dataSource={list.data?.items}
+            locale={{ emptyText: stage ? `暂无「${initiativeStageLabels[stage]}」专项` : '尚未登记治理专项' }}
             scroll={{ x: 800 }}
             pagination={{
               current: page,
               pageSize: 20,
               total: list.data?.total,
-              onChange: setPage,
+              onChange: nextPage => updateList(stage, nextPage),
               showSizeChanger: false,
             }}
             columns={[
@@ -270,8 +283,10 @@ export function InitiativesPage() {
               {
                 title: '状态',
                 dataIndex: 'status',
-                render: (v: Initiative['status']) => (
-                  <Tag color={v === 'closed' ? 'default' : 'blue'}>{statusLabels[v] || v}</Tag>
+                render: (v: Initiative['status'], record: Initiative) => (
+                  <Tag color={record.stage === 'review_due' ? 'gold' : v === 'closed' ? 'default' : 'blue'}>
+                    {record.stage ? initiativeStageLabels[record.stage] : statusLabels[v]}
+                  </Tag>
                 ),
               },
               { title: '复查时间', dataIndex: 'review_due_at', render: date },

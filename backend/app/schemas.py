@@ -1003,7 +1003,19 @@ class DashboardTrendPoint(BaseModel):
     count: int
 
 
+InitiativeStage = Literal["draft", "active", "observing", "review_due", "closed"]
+
+
+class InitiativeStageCounts(BaseModel):
+    draft: int = 0
+    active: int = 0
+    observing: int = 0
+    review_due: int = 0
+    closed: int = 0
+
+
 class DashboardData(BaseModel):
+    initiative_counts: InitiativeStageCounts
     sla_history: dict[str, int] = Field(default_factory=dict)
     metrics: list[DashboardMetric]
     status_distribution: list[DashboardSlice]

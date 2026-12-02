@@ -1,12 +1,22 @@
 from datetime import date, datetime, time, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session, joinedload
 
 from ..config import get_settings
-from ..models import CategoryModel, DepartmentModel, TicketModel, TicketRoundModel
+from ..models import CategoryModel, DepartmentModel, InitiativeModel, TicketModel, TicketRoundModel
 from ..sla import active_deadline_matches, calendar_thresholds, historical_completed_late, sla_filter
+
+
+def initiative_stage():
+    """Use the same review deadline for dashboard counts and the filtered ledger."""
+    awaiting = InitiativeModel.status == "awaiting_review"
+    return case(
+        (and_(awaiting, InitiativeModel.review_due_at <= func.now()), "review_due"),
+        (awaiting, "observing"),
+        else_=InitiativeModel.status,
+    ).label("initiative_stage")
 
 
 class AnalyticsRepository:
@@ -17,6 +27,11 @@ class AnalyticsRepository:
         return [(str(name), int(value)) for name, value in self.db.execute(
             select(column, func.count(TicketModel.id)).group_by(column)
         ).all()]
+
+    def initiative_counts(self):
+        rows = self.db.execute(select(initiative_stage(), func.count())
+                               .select_from(InitiativeModel).group_by("initiative_stage"))
+        return dict(rows.all())
 
     def department_counts(self):
         rows = self.db.execute(

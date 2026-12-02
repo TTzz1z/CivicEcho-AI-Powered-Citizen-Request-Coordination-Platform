@@ -4,6 +4,51 @@ from app.api.initiatives import _visible_members
 from app.services.initiative_statistics import capture_windows, window_statistics
 
 
+def test_governance_counts_match_filtered_pages_and_department_scope():
+    from uuid import uuid4
+    from sqlalchemy import func, select
+    from app.api.initiatives import list_initiatives
+    from app.authorization import Principal
+    from app.database import SessionLocal
+    from app.models import CategoryModel, DepartmentModel, InitiativeModel, UserModel
+    from app.repositories.analytics import AnalyticsRepository
+
+    with SessionLocal() as db:
+        now = db.scalar(select(func.now()))
+        key = uuid4().hex
+        depts = [DepartmentModel(code=prefix + key, name=prefix) for prefix in ('north', 'south')]
+        category = CategoryModel(code=key, name='市政', level=3)
+        owner = UserModel(username=key, password_hash='unused', role='admin', display_name='负责人')
+        db.add_all([*depts, category, owner])
+        db.flush()
+        repo = AnalyticsRepository(db)
+        before = repo.initiative_counts()
+        for index, (status, days) in enumerate([
+            ('draft', -1), ('active', -1), ('closed', -1), ('awaiting_review', 1),
+            ('awaiting_review', 0), *[('awaiting_review', -1)] * 21,
+        ]):
+            db.add(InitiativeModel(
+                id=str(uuid4()), title=f'专项 {index}', place_key=key, category_id=category.id,
+                department_id=depts[int(index == 4)].id, owner_user_id=owner.id, status=status,
+                baseline_start=now - timedelta(days=4), baseline_end=now - timedelta(days=2),
+                review_due_at=now + timedelta(days=days),
+            ))
+        db.flush()
+        counts = repo.initiative_counts()
+        admin = Principal('user', owner.id, key, 'admin')
+        for stage, added in {'draft': 1, 'active': 1, 'closed': 1, 'observing': 1, 'review_due': 22}.items():
+            assert counts[stage] - before.get(stage, 0) == added
+            page = list_initiatives(page=1, page_size=1, stage=stage, db=db, principal=admin).data
+            assert page['total'] == counts[stage]
+            assert page['items'][0]['stage'] == stage
+        staff = Principal('user', department_id=depts[0].id, role='department_staff')
+        pages = [list_initiatives(page=n, page_size=20, stage='review_due', db=db, principal=staff).data
+                 for n in (1, 2)]
+        rows = pages[0]['items'] + pages[1]['items']
+        assert pages[0]['total'] == pages[1]['total'] == len({row['id'] for row in rows}) == 21
+        assert all(row['department_id'] == depts[0].id and row['stage'] == 'review_due' for row in rows)
+
+
 def test_review_membership_and_counts_share_one_read():
     now = datetime.now(timezone.utc)
     incident = SimpleNamespace(id="one", title="Event", occurred_at=now - timedelta(hours=1), recurrence_of_id="prior")

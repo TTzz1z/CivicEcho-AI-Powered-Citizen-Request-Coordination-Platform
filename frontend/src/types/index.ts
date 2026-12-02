@@ -1,3 +1,5 @@
+import type { InitiativeCounts } from '../utils/initiativeStage'
+
 export type Role = 'citizen' | 'agent' | 'department_staff' | 'admin'
 export type TicketStatus = 'pending' | 'accepted' | 'assigned' | 'processing' | 'resolved' | 'closed' | 'rejected'
 export type Priority = 'normal' | 'expedited' | 'urgent' | 'major'
@@ -78,7 +80,7 @@ export interface TicketAttachment {
 export interface AttachmentList { items:TicketAttachment[]; total:number }
 export interface TicketPage { items: Ticket[]; page: number; page_size: number; total: number }
 export interface TicketFilters { page?: number; page_size?: number; status?: TicketStatus; request_type?: string; department_id?: number; sla_population?: boolean; category_id?:number; priority?:Priority; sla_state?:Ticket['sla_state']; work_queue?: 'awaiting_review'|'returned'; keyword?: string; created_from?: string; created_to?: string; mine?: boolean; my_department?: boolean; sort?: 'created_at'|'updated_at'|'priority'; order?: 'asc'|'desc' }
-export interface Dashboard { metrics: {key:string;label:string;value:number;unit?:string|null;has_samples?:boolean}[]; sla_history?: { paused:number; completed_late:number }; status_distribution: ChartSlice[]; request_type_distribution: ChartSlice[]; department_distribution: ChartSlice[]; department_sla:{department_id:number;department_name:string;total:number;overdue:number;overdue_rate:number}[]; recent_tickets: Ticket[]; intake_trend?: { day:string; count:number }[]; trend_timezone?:string }
+export interface Dashboard { initiative_counts?: InitiativeCounts; metrics: {key:string;label:string;value:number;unit?:string|null;has_samples?:boolean}[]; sla_history?: { paused:number; completed_late:number }; status_distribution: ChartSlice[]; request_type_distribution: ChartSlice[]; department_distribution: ChartSlice[]; department_sla:{department_id:number;department_name:string;total:number;overdue:number;overdue_rate:number}[]; recent_tickets: Ticket[]; intake_trend?: { day:string; count:number }[]; trend_timezone?:string }
 export interface ChartSlice { name: string; value: number }
 export interface AuditLog { id:number; actor_user_id?:number|null; actor_type:string; action:string; resource_type?:string|null; resource_id?:string|null; outcome:string; details?:string|null; request_id?:string|null; created_at:string }
 export interface AuditPage { items: AuditLog[]; page:number; page_size:number; total:number }

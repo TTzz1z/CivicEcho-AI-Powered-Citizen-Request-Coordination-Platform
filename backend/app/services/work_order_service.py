@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from .incidents import active_link, reviewed_incident_result
 from .ticket_rounds import save_round
+from .ticket_workflow import require_supplement_submitted
 from ..authorization import AuthorizationPolicy, Principal
 from ..errors import BusinessError, PermissionDenied, TicketNotFound, VersionConflict
 from ..models import TicketStatusHistoryModel, WorkOrderModel
@@ -126,6 +127,7 @@ class WorkOrderService:
             raise BusinessError("INCIDENT_MANAGED_TICKET", "共同处置的部门任务由事件或个体核实命令创建", 409)
         if ticket.version != version:
             raise VersionConflict()
+        require_supplement_submitted(ticket)
         if ticket.status not in {"accepted", "assigned", "processing"}:
             raise BusinessError("WORK_ORDER_NOT_ALLOWED", "当前主单状态不能创建部门任务", 409)
         if ticket.collaboration_status == "awaiting_review":

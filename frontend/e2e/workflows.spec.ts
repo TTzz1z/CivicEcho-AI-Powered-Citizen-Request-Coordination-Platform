@@ -1,6 +1,6 @@
 import { expect, test } from './browser-check'
 import { e2ePassword as password } from './env'
-async function login(page:import('@playwright/test').Page,username:string){await page.goto('/login');await page.getByLabel('用户名').fill(username);await page.getByLabel('密码').fill(password);await page.getByRole('button',{name:'安全登录'}).click()}
+async function login(page:import('@playwright/test').Page,username:string){await page.goto('/login');await page.getByLabel('用户名').fill(username);await page.getByLabel('密码').fill(password);await page.getByRole('button',{name:'登录',exact:true}).click()}
 async function apiLogin(request:import('@playwright/test').APIRequestContext,username:string){const response=await request.post('/api/v1/auth/login',{data:{username,password}});expect(response.ok()).toBeTruthy();return (await response.json()).data.access_token as string}
 
 test.describe('真实服务工作流',()=>{
@@ -54,8 +54,9 @@ test('真实浏览器生成紧急 AI 提示且不改变工单行政状态',async
   expect(created.ok()).toBeTruthy();const before=(await created.json()).data.ticket
   await login(page,'agent_local');await page.getByRole('menuitem',{name:'智能分诊与派发'}).click()
   const search=page.getByLabel('搜索工单编号或关键词')
-  await search.fill(before.ticket_id);await search.press('Enter')
-  await page.getByRole('button',{name:before.ticket_id,exact:true}).click()
+  await search.fill(before.ticket_id)
+  await page.getByRole('region',{name:'待处理队列'}).getByRole('button',{name:'搜索',exact:true}).click()
+  await page.getByRole('region',{name:'工单列表'}).getByRole('button',{name:before.ticket_id,exact:true}).click()
   const response=page.waitForResponse(r=>r.url().includes(`/api/v1/ai/tickets/${before.ticket_id}/analyze`)&&r.status()===200,{timeout:60_000})
   await page.getByRole('button',{name:'生成分诊建议'}).click()
   const advice=(await (await response).json()).data[0]
@@ -85,7 +86,7 @@ test('编排服务不可用时聊天页可降级重试',async({page,expectBrowse
 
 test('Backend 不可用时工单页可安全降级',async({page,expectBrowserFailure})=>{await login(page,'citizen_local');await expect(page).toHaveURL(/citizen\/chat/);expectBrowserFailure({path:/^\/api\/v1\/tickets$/});await page.route('**/api/v1/tickets**',route=>route.abort());await page.goto('/citizen/tickets');await expect(page.getByText('网络连接失败，请检查服务状态')).toBeVisible();await expect(page.getByRole('button',{name:'重新加载'})).toBeVisible()})
 
-test('停用用户无法登录',async({page,request,expectBrowserFailure})=>{const adminToken=await apiLogin(request,'admin_local');const username=`disabled_e2e_${Date.now()}`;const created=await request.post('/api/v1/users',{headers:{Authorization:`Bearer ${adminToken}`},data:{username,password,display_name:'E2E 停用用户',role:'citizen',is_active:false}});expect(created.status()).toBe(201);expectBrowserFailure({path:/^\/api\/v1\/auth\/login$/,status:401});await page.goto('/login');await page.getByLabel('用户名').fill(username);await page.getByLabel('密码').fill(password);await page.getByRole('button',{name:'安全登录'}).click();await expect(page.getByRole('alert')).toContainText('用户名或密码错误')})
+test('停用用户无法登录',async({page,request,expectBrowserFailure})=>{const adminToken=await apiLogin(request,'admin_local');const username=`disabled_e2e_${Date.now()}`;const created=await request.post('/api/v1/users',{headers:{Authorization:`Bearer ${adminToken}`},data:{username,password,display_name:'E2E 停用用户',role:'citizen',is_active:false}});expect(created.status()).toBe(201);expectBrowserFailure({path:/^\/api\/v1\/auth\/login$/,status:401});await page.goto('/login');await page.getByLabel('用户名').fill(username);await page.getByLabel('密码').fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();await expect(page.getByRole('alert')).toContainText('用户名或密码错误')})
 
 test('并发版本冲突会提示并刷新',async({page,request,expectBrowserFailure})=>{const citizenToken=await apiLogin(request,'citizen_local');const agentToken=await apiLogin(request,'agent_local');const created=await request.post('/api/v1/tickets',{headers:{Authorization:`Bearer ${citizenToken}`},data:{idempotency_key:`conflict-${Date.now()}-${Math.random()}`,request_type:'咨询',description:'E2E 并发冲突验证工单',location:'线上',timezone:'Asia/Shanghai',source:'web'}});const ticket=(await created.json()).data.ticket;await login(page,'agent_local');await expect(page).toHaveURL(/agent\/tickets/);await page.goto(`/agent/tickets/${ticket.ticket_id}`);await expect(page.getByRole('button',{name:'受理工单'})).toBeVisible();const concurrent=await request.post(`/api/v1/tickets/${ticket.ticket_id}/accept`,{headers:{Authorization:`Bearer ${agentToken}`},data:{version:ticket.version,remark:'并发操作先行受理'}});expect(concurrent.ok()).toBeTruthy();expectBrowserFailure({path:/^\/api\/v1\/tickets\/QT\d+\/accept$/,status:409});await page.getByRole('button',{name:'受理工单'}).click();await page.getByLabel('末级诉求分类').click();await page.getByText(/路灯故障 · CSGL-GGSS-LD/).last().click();await page.getByLabel('操作备注').fill('使用旧版本再次受理');await page.getByRole('button',{name:'确认提交'}).click();await expect(page.getByText('数据已被他人更新，已为你加载最新工单')).toBeVisible()})
 
@@ -233,13 +234,16 @@ test.describe.serial('真实工单全状态闭环',()=>{
 
   test('部门人员暂停并恢复 SLA 计时',async({page})=>{
     await login(page,'department_local');await expect(page).toHaveURL(/department\/tickets/);await page.goto(`/department/tickets/${ticketId}`)
-    await page.getByRole('button',{name:'暂停 SLA 计时'}).click();await page.getByLabel('暂停原因').fill('等待市民补充现场照片');await page.getByLabel('操作备注').fill('E2E 暂停计时');await page.getByRole('button',{name:'确认提交'}).click()
+    const more = page.getByRole('button', {name:'更多办理', exact:true})
+    await more.click()
+    await page.getByRole('menuitem',{name:'暂停 SLA 计时'}).click();await page.getByLabel('暂停原因').fill('等待市民补充现场照片');await page.getByLabel('操作备注').fill('E2E 暂停计时');await page.getByRole('button',{name:'确认提交'}).click()
     await expect(page.getByRole('alert').filter({hasText:'计时已暂停'})).toBeVisible()
-    await page.getByRole('button',{name:'恢复 SLA 计时'}).click();await page.getByLabel('操作备注').fill('E2E 材料已补齐恢复计时');await page.getByRole('button',{name:'确认提交'}).click()
+    await more.click()
+    await page.getByRole('menuitem',{name:'恢复 SLA 计时'}).click();await page.getByLabel('操作备注').fill('E2E 材料已补齐恢复计时');await page.getByRole('button',{name:'确认提交'}).click()
     await expect(page.getByText('时限正常').first()).toBeVisible()
   })
 
-  test('部门人员添加处理记录',async({page})=>{await login(page,'department_local');await expect(page).toHaveURL(/department\/tickets/);await page.goto(`/department/tickets/${ticketId}`);await page.getByRole('button',{name:'添加内部处理记录'}).click();await page.getByLabel('操作备注').fill('E2E 已联系物业并完成现场复核');await page.getByRole('button',{name:'确认提交'}).click();await expect(page.getByText('E2E 已联系物业并完成现场复核')).toBeVisible();await expect(page.getByRole('cell',{name:/^当前状态.*处理中/}).first()).toBeVisible()})
+  test('部门人员添加处理记录',async({page})=>{await login(page,'department_local');await expect(page).toHaveURL(/department\/tickets/);await page.goto(`/department/tickets/${ticketId}`);await page.getByRole('button',{name:'更多办理',exact:true}).click();await page.getByRole('menuitem',{name:'添加内部处理记录'}).click();await page.getByLabel('操作备注').fill('E2E 已联系物业并完成现场复核');await page.getByRole('button',{name:'确认提交'}).click();await expect(page.getByText('E2E 已联系物业并完成现场复核')).toBeVisible();await expect(page.getByRole('cell',{name:/^当前状态.*处理中/}).first()).toBeVisible()})
 
   test('部门人员提交工作单结果并汇总答复',async({page})=>{
     await login(page,'department_local');await expect(page).toHaveURL(/department\/tickets/);await page.goto(`/department/tickets/${ticketId}`)
@@ -267,7 +271,7 @@ test.describe.serial('真实工单全状态闭环',()=>{
   test('坐席审核办结',async({page})=>{
     await login(page,'agent_local');await expect(page).toHaveURL(/agent\/tickets/);await page.goto(`/agent/tickets/${ticketId}`)
     // P0-A step 3: agent reviews and resolves
-    await page.getByRole('button',{name:'审核办结'}).click()
+    await page.getByTestId('ticket-focus-bar').getByRole('button',{name:'审核办结',exact:true}).click()
     const reviewDialog=page.getByRole('dialog')
     await reviewDialog.getByLabel('最终结果摘要').fill('路灯故障已修复')
     await reviewDialog.getByLabel('综合处理措施').fill('更换损坏灯具并完成夜间亮灯测试')

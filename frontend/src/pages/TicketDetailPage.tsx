@@ -133,6 +133,7 @@ export function TicketDetailPage(){
   if(query.isError||!query.data)return <ErrorState error={query.error} retry={()=>query.refetch()}/>
   const t=query.data; let actions=allowedActions(user?.role,t.status);if(t.sla_paused_at)actions=actions.map(a=>a==='pause_sla'?'resume_sla':a)
   if(t.incident)actions=actions.filter(action=>!['assign','process'].includes(action))
+  if(t.collaboration_status==='awaiting_citizen')actions=actions.filter(action=>action!=='accept'&&action!=='assign')
   const isMultiDepartment=t.work_orders.length>1||t.work_orders.some(order=>order.task_type!=='primary')
   if(isMultiDepartment&&['department_staff','admin'].includes(user?.role||''))actions=actions.filter(a=>!['process','note'].includes(a))
   if(['agent','admin'].includes(user?.role||'')&&['pending','accepted'].includes(t.status)&&t.collaboration_status!=='awaiting_citizen')actions.push('request_supplement')

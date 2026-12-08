@@ -42,7 +42,7 @@ test('未来政策发布后在生效时交接，原文权限与咨询结果一�
     await page.goto('/login')
     await page.getByLabel('用户名').fill('citizen_local')
     await page.getByLabel('密码').fill(e2ePassword)
-    await page.getByRole('button', { name: '安全登录' }).click()
+    await page.getByRole('button', { name: '登录', exact: true }).click()
     await expect(page).toHaveURL(/\/citizen\/chat$/)
     await page.goto('/citizen/policy')
     const effective = new Date(Date.now() + 20_000).toISOString()

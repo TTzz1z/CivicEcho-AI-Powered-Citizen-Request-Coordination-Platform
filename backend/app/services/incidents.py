@@ -18,6 +18,7 @@ from ..models import (
 from ..repositories.identity import AuditRepository
 from ..repositories.work_orders import WorkOrderRepository
 from .ticket_rounds import add_service_time, latest_calendar
+from .ticket_workflow import require_supplement_submitted
 
 
 COORDINATORS = ("agent", "admin")
@@ -270,6 +271,7 @@ class IncidentService:
         else:
             if link:
                 raise BusinessError("INCIDENT_LINK_EXISTS", "工单已有有效事件，请先解除原关联", 409)
+            require_supplement_submitted(ticket)
             if ticket.status not in ACTIVE_TICKET_STATES:
                 raise BusinessError("INCIDENT_TICKET_NOT_ELIGIBLE", "仅可关联已受理且尚未答复的工单", 409)
             tasks = [order for order in self.orders.list_for_ticket(ticket.ticket_id)

@@ -116,6 +116,40 @@ def test_notifications_and_phone_follow_up_close(actors):
     assert detail["status"] == "closed" and detail["closure_type"] == "phone_confirmed"
 
 
+def test_dissatisfaction_leaves_queue_after_current_follow_up_completes(actors):
+    agent, citizen, admin = actors["agent"], actors["citizen"], actors["admin"]
+    ticket = resolve_ticket(actors, "不满意回访")
+    tid = ticket["ticket_id"]
+    queue = f"/api/v1/tickets?work_queue=dissatisfied_followup&keyword={tid}"
+
+    def count():
+        return request("GET", "/api/v1/admin/dashboard", admin)["intervention"]["dissatisfied_followup"]
+
+    previous = count()
+    ticket = request("POST", f"/api/v1/tickets/{tid}/feedback", citizen, {
+        "version": ticket["version"], "rating": "dissatisfied", "comment": "现场还有一处故障",
+    })
+    task = next(item for item in request("GET", "/api/v1/follow-ups?page_size=100", agent)["items"]
+                if item["ticket_id"] == tid)
+    assert request("GET", queue, agent)["total"] == 1
+    assert count() == previous + 1
+    path = f"/api/v1/follow-ups/{task['id']}/phone-record"
+    pending = request("POST", path, agent, {
+        "ticket_version": ticket["version"], "contact_result": "no_answer",
+        "outcome": "needs_followup", "notes": "首次拨打未接通",
+    })
+    assert pending["status"] == "in_progress"
+    assert request("GET", queue, agent)["total"] == 1
+    completed = request("POST", path, agent, {
+        "ticket_version": ticket["version"], "contact_result": "reached", "satisfaction": "dissatisfied",
+        "outcome": "appeal_requested", "notes": "已回访并告知市民申诉入口",
+    })
+    assert completed["status"] == "completed"
+    assert request("GET", f"/api/v1/tickets/{tid}", citizen)["status"] == "resolved"
+    assert request("GET", queue, agent)["total"] == 0
+    assert count() == previous
+
+
 def test_appeal_review_reprocess_result_and_limit(actors):
     ticket = resolve_ticket(actors, "申诉重办", with_support=True)
     appeal = request("POST", f"/api/v1/tickets/{ticket['ticket_id']}/appeals", actors["citizen"], {

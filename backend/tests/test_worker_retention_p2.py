@@ -43,6 +43,7 @@ def test_worker_scans_only_the_active_sla_deadline():
         def ticket(label, status, accept_due_at, resolve_due_at, sla_paused_at=None):
             return TicketModel(ticket_id=f"QT{marker}{label}", idempotency_key=uuid4().hex, request_type="投诉",
                                description="测试工单", location="测试道路", status=status,
+                               created_at=now - timedelta(hours=4),
                                accept_due_at=accept_due_at, resolve_due_at=resolve_due_at, sla_paused_at=sla_paused_at)
 
         overdue_pending = ticket("A", "pending", past, later)

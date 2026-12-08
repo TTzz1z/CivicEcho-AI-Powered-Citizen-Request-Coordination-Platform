@@ -1,14 +1,14 @@
 from datetime import date, datetime, time, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session, joinedload
 
 from ..config import get_settings
 from ..models import (
     AppealModel, CategoryModel, DepartmentModel, InitiativeModel, TicketModel, TicketRoundModel,
 )
-from ..sla import active_deadline_matches, calendar_thresholds, historical_completed_late, sla_filter
+from ..sla import active_deadline_matches, working_calendar_warnings, historical_completed_late, sla_filter
 from ..ticket_queues import dissatisfied_followup_condition, returned_queue_condition
 
 
@@ -88,9 +88,9 @@ class AnalyticsRepository:
     def sla_summary(self):
         now = datetime.now(timezone.utc)
         hours = get_settings().worker_due_soon_hours
-        thresholds = calendar_thresholds(self.db, now, hours)
+        working_warnings = working_calendar_warnings(self.db, now, hours)
         soon, overdue = self.db.execute(select(
-            func.count().filter(sla_filter("due_soon", now, hours, thresholds)),
+            func.count().filter(sla_filter("due_soon", now, hours, working_warnings)),
             func.count().filter(sla_filter("overdue", now, hours)),
         ).select_from(TicketModel)).one()
         avg_accept = self.db.scalar(select(func.avg(func.extract("epoch", TicketModel.accepted_at - TicketModel.created_at) / 60)).where(

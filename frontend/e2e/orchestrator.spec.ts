@@ -6,7 +6,7 @@ async function loginAsCitizen(page: import('@playwright/test').Page) {
   await page.goto('/login')
   await page.getByLabel('用户名').fill('citizen_local')
   await page.getByLabel('密码').fill(PASSWORD)
-  await page.getByRole('button', { name: '安全登录' }).click()
+  await page.getByRole('button', { name: '登录', exact: true }).click()
   await page.waitForURL('**/citizen/**', { timeout: 15000 })
 }
 

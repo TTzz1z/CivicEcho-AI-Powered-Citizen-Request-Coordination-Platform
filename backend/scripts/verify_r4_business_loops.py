@@ -205,11 +205,12 @@ def loop3_sla_notification(citizen_token, agent_token, dept_token, db):
     ticket = full_setup_to_processing(citizen_token, agent_token, dept_token, "loop3-sla")
     tid = ticket["ticket_id"]
 
-    # Force resolve_due_at to be within due-soon threshold
+    # Place this synthetic ticket in the last quarter of its handling budget.
+    now = datetime.now(timezone.utc)
     db.execute(
         __import__("sqlalchemy").text(
-            "UPDATE tickets SET resolve_due_at = :due WHERE ticket_id = :tid"
-        ).bindparams(due=datetime.now(timezone.utc) + timedelta(hours=1), tid=tid)
+            "UPDATE tickets SET accepted_at = :started, resolve_due_at = :due WHERE ticket_id = :tid"
+        ).bindparams(started=now - timedelta(hours=4), due=now + timedelta(minutes=15), tid=tid)
     )
     db.commit()
 

@@ -160,6 +160,16 @@ def test_one_incident_two_independent_replies_and_recurrence(scope):
     assert call(scope, "c1", "GET", incident_path, expected=403)
     assert call(scope, "agent", "GET", f"/incidents/candidates?ticket_id={one['ticket_id']}")[0]["id"] == iid
     assert call(scope, "agent", "GET", f"/incidents/candidates?ticket_id={other['ticket_id']}") == []
+    waiting = call(scope, "agent", "POST", f"/tickets/{one['ticket_id']}/supplement-request", {
+        "version": one["version"], "remark": "需核对地点", "supplement_reason": "请补充详细门牌号",
+    })
+    assert call(scope, "agent", "POST", incident_path + "/link", {
+        "version": incident["version"], "ticket_id": one["ticket_id"],
+        "ticket_version": waiting["version"], "reason": "尝试关联待补充工单",
+    }, expected=409)["code"] == "SUPPLEMENT_PENDING"
+    one = call(scope, "c1", "POST", f"/tickets/{one['ticket_id']}/supplement", {
+        "version": waiting["version"], "remark": "已补充门牌号", "supplement_content": "东门二号门牌",
+    })
     for ticket in (one, two):
         linked = call(scope, "agent", "POST", incident_path + "/link", {
             "version": incident["version"], "ticket_id": ticket["ticket_id"],

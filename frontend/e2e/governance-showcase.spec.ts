@@ -5,7 +5,7 @@ async function login(page: import('@playwright/test').Page, username: string, pa
   await page.goto('/login')
   await page.getByLabel('用户名', { exact: true }).fill(username)
   await page.getByLabel('密码', { exact: true }).fill(password)
-  await page.getByRole('button', { name: '安全登录' }).click()
+  await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(page).toHaveURL(/\/(?:admin\/dashboard|department\/tickets|citizen\/chat)$/)
   await page.goto(path)
 }

@@ -207,7 +207,7 @@ describe('TicketsPage', () => {
     await waitFor(() => expect(listDepartmentStaff).toHaveBeenCalledWith(10))
 
     fireEvent.mouseDown(within(modal).getByRole('combobox', { name: '承办人（可选）' }))
-    fireEvent.click(await screen.findByText('城管专员'))
+    fireEvent.click(await screen.findByText('城管专员（staff_urban）'))
 
     fireEvent.mouseDown(within(modal).getByRole('combobox', { name: '责任部门' }))
     fireEvent.click(await screen.findByText('水务局'))

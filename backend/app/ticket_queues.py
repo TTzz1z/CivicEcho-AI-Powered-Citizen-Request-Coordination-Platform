@@ -1,7 +1,7 @@
 """Shared queue predicates so dashboard counts and ticket lists stay aligned."""
 from sqlalchemy import and_, func, or_, select
 
-from .models import AppealModel, TicketFeedbackModel, TicketModel, WorkOrderHistoryModel, WorkOrderModel
+from .models import AppealModel, FollowUpTaskModel, TicketFeedbackModel, TicketModel, WorkOrderHistoryModel, WorkOrderModel
 
 
 def reviewer_return_condition():
@@ -29,10 +29,13 @@ def returned_queue_condition():
 
 
 def dissatisfied_followup_condition():
-    """Resolved tickets whose latest rating is dissatisfied and that have no open appeal."""
+    """Resolved tickets with dissatisfaction still to be followed up this round."""
     latest_rating = (
         select(TicketFeedbackModel.rating)
-        .where(TicketFeedbackModel.ticket_id == TicketModel.ticket_id)
+        .where(
+            TicketFeedbackModel.ticket_id == TicketModel.ticket_id,
+            or_(TicketModel.resolved_at.is_(None), TicketFeedbackModel.created_at >= TicketModel.resolved_at),
+        )
         .order_by(TicketFeedbackModel.created_at.desc(), TicketFeedbackModel.id.desc())
         .limit(1)
         .correlate(TicketModel)
@@ -42,6 +45,10 @@ def dissatisfied_followup_condition():
         TicketModel.status == "resolved",
         latest_rating == "dissatisfied",
         ~TicketModel.appeals.any(AppealModel.status == "submitted"),
+        ~TicketModel.follow_up_tasks.any(and_(
+            FollowUpTaskModel.handling_round == TicketModel.handling_round,
+            FollowUpTaskModel.status.in_(("completed", "cancelled")),
+        )),
     )
 
 

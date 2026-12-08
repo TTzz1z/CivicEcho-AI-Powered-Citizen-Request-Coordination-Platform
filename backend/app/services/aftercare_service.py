@@ -115,7 +115,7 @@ class AftercareService:
         recipients: set[int] = set()
         if event_type == "ticket_due_soon":
             # Internal SLA notification — citizens must NOT receive this (P0-G).
-            if ticket.status == "pending":
+            if ticket.status == "pending" or (ticket.status == "accepted" and not ticket.assigned_department_id):
                 # Pending: notify only the duty agent (not all agents)
                 recipients.update(self._duty_agent_ids())
             else:

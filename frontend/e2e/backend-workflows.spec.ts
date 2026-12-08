@@ -44,7 +44,7 @@ async function login(page: Page, username: string, path: string) {
   await page.goto('/login')
   await page.getByLabel('用户名', { exact: true }).fill(username)
   await page.getByLabel('密码', { exact: true }).fill(password)
-  await page.getByRole('button', { name: '安全登录' }).click()
+  await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(page).toHaveURL(/\/(?:admin\/dashboard|agent\/tickets|department\/tickets|citizen\/chat)$/)
   await page.goto(path)
 }
@@ -174,7 +174,7 @@ test('共同处置由坐席派发、部门提交和坐席签认，两位居民�
     const prepare = page.getByRole('dialog', { name: '准备逐单答复' })
     await prepare.getByRole('button', { name: '准备逐单答复' }).click()
     await expect(prepare).toBeHidden()
-    await page.getByRole('button', { name: /审核办结$/ }).click()
+    await page.getByTestId('ticket-focus-bar').getByRole('button', { name: '审核办结', exact: true }).click()
     const review = page.getByRole('dialog', { name: '坐席审核办结' })
     await expect(review.getByLabel('对市民最终答复')).toHaveValue(new RegExp(facts))
     await review.getByLabel('对市民最终答复').fill(reply)

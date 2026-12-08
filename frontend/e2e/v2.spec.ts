@@ -312,7 +312,7 @@ test('生产构建从全平台治理统计进入观察期台账', async ({ page 
   await page.goto(new URL('/login', productionUrl).toString())
   await page.getByLabel('用户名', { exact: true }).fill('admin_local')
   await page.getByLabel('密码', { exact: true }).fill(password)
-  await page.getByRole('button', { name: '安全登录' }).click()
+  await page.getByRole('button', { name: '登录', exact: true }).click()
   const panel = page.getByRole('region', { name: '专项治理' })
   await expect(panel.getByText(/共 \d+ 项/)).toBeVisible()
   await panel.getByRole('link', { name: /^观察中/ }).click()

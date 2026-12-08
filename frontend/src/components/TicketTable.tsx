@@ -81,7 +81,7 @@ export function TicketTable({ items, total, loading, filters, onChange, basePath
       columnWidth: compact ? 36 : 48,
       preserveSelectedRowKeys: false,
       getCheckboxProps: (record) => ({
-        disabled: record.status !== 'accepted',
+        disabled: record.status !== 'accepted' || record.collaboration_status === 'awaiting_citizen',
         title: record.status !== 'accepted' ? '仅“已受理”状态的工单支持批量派发' : `选择工单 ${record.ticket_id}`,
         'aria-label': record.status !== 'accepted'
           ? `${record.ticket_id}（当前状态不可批量派发，仅已受理状态可派发）`

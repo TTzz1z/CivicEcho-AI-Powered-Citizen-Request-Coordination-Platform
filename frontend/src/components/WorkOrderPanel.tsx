@@ -59,7 +59,7 @@ export function WorkOrderPanel({ticket,user,onChanged,collapseCompleted=false}:{
   const primary=ticket.work_orders.find(x=>x.task_type==='primary'&&['pending','processing','submitted'].includes(x.status))
   const editable = !['resolved', 'closed', 'rejected'].includes(ticket.status)
   const sharedIncident = Boolean(ticket.incident)
-  const canCreate=!sharedIncident&&['agent','admin'].includes(user.role)&&['accepted','assigned','processing'].includes(ticket.status)
+  const canCreate=!sharedIncident&&ticket.collaboration_status!=='awaiting_citizen'&&['agent','admin'].includes(user.role)&&['accepted','assigned','processing'].includes(ticket.status)
   const canSummarize=!sharedIncident&&ticket.collaboration_status==='awaiting_summary'&&(
     user.role==='admin'||(user.role==='department_staff'&&!!primary&&primary.department_id===user.department_id&&(primary.assignee_user_id==null||primary.assignee_user_id===user.id))
   )

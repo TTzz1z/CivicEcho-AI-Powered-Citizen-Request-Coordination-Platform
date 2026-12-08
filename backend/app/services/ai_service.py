@@ -212,13 +212,19 @@ class AiService:
         return (getattr(primary, order_key, None) or "").strip()
 
     @staticmethod
+    def _handling_facts(ticket) -> dict[str, str]:
+        return {
+            field: AiService._fact_text(ticket, field, order_field)
+            for field, order_field in (
+                ("resolution_summary", "result_summary"),
+                ("resolution_measures", "result_measures"),
+                ("public_reply", "public_content"),
+            )
+        }
+
+    @staticmethod
     def _handling_facts_sufficient(ticket) -> bool:
-        filled = [
-            AiService._fact_text(ticket, "resolution_summary", "result_summary"),
-            AiService._fact_text(ticket, "resolution_measures", "result_measures"),
-            AiService._fact_text(ticket, "public_reply", "public_content"),
-        ]
-        return sum(1 for item in filled if item) >= 2
+        return sum(bool(value) for value in AiService._handling_facts(ticket).values()) >= 2
 
     def _triage_bundle(self, ticket):
         summary_payload, _ = self._summary(ticket)
@@ -646,9 +652,7 @@ class AiService:
             "occurred_at_text": ticket.occurred_at_text or "未提供",
             "priority": ticket.priority or "normal",
             "category_name": ticket.category.name if ticket.category else "未分类",
-            "resolution_summary": redact_for_llm(ticket.resolution_summary or "暂无"),
-            "resolution_measures": redact_for_llm(ticket.resolution_measures or "暂无"),
-            "public_reply": redact_for_llm(ticket.public_reply or "暂无"),
+            **{field: redact_for_llm(value) or "暂无" for field, value in self._handling_facts(ticket).items()},
             "departments": "、".join(departments) if departments else "无可用部门",
             "assigned_department": assigned,
             "facts_sufficient": "是" if self._handling_facts_sufficient(ticket) else "否",

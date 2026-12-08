@@ -10,9 +10,9 @@ from ..authorization import AuthorizationPolicy, Principal
 from ..config import get_settings
 from ..models import CategoryModel, TicketFeedbackModel, TicketModel, TicketStatusHistoryModel, TicketRoundModel, WorkOrderHistoryModel, WorkOrderModel
 from ..schemas import TicketFilterQuery, TicketQuery
-from ..sla import active_deadline_matches, calendar_thresholds, sla_filter
+from ..sla import active_deadline_matches, working_calendar_warnings, sla_filter
 from ..ticket_queues import (
-    actionable_queue_condition, dissatisfied_followup_condition, returned_queue_condition,
+    actionable_queue_condition, dissatisfied_followup_condition, returned_queue_condition, reviewer_return_condition,
 )
 from .base import CreateResult, PageResult, TicketRepository
 
@@ -127,8 +127,8 @@ class PostgreSQLTicketRepository(TicketRepository):
         if query.sla_state:
             now = datetime.now(timezone.utc)
             hours = get_settings().worker_due_soon_hours
-            thresholds = calendar_thresholds(self.db, now, hours) if query.sla_state in {"due_soon", "on_track"} else None
-            statement = statement.where(sla_filter(query.sla_state, now, hours, thresholds))
+            working_warnings = working_calendar_warnings(self.db, now, hours) if query.sla_state in {"due_soon", "on_track"} else None
+            statement = statement.where(sla_filter(query.sla_state, now, hours, working_warnings))
         return statement
 
     def list(self, query: TicketQuery, principal: Principal) -> PageResult:
@@ -171,22 +171,12 @@ class PostgreSQLTicketRepository(TicketRepository):
             .offset((query.page - 1) * query.page_size)
             .limit(query.page_size)
         )
-        items = list(self.db.scalars(statement).unique().all())
-        self._mark_reviewer_returns(items)
+        returned = TicketModel.work_orders.any(reviewer_return_condition())
+        items = []
+        for ticket, reviewer_returned in self.db.execute(statement.add_columns(returned)).unique():
+            ticket.reviewer_returned = reviewer_returned
+            items.append(ticket)
         return PageResult(items, total)
-
-    def _mark_reviewer_returns(self, tickets) -> None:
-        ids = [ticket.ticket_id for ticket in tickets]
-        if not ids:
-            return
-        marked = set(self.db.scalars(select(WorkOrderModel.ticket_id).where(
-            WorkOrderModel.ticket_id.in_(ids),
-            WorkOrderModel.task_type == "primary",
-            WorkOrderModel.status == "processing",
-            WorkOrderModel.history.any(WorkOrderHistoryModel.action == "return_to_department"),
-        )).all())
-        for ticket in tickets:
-            ticket.reviewer_returned = ticket.ticket_id in marked
 
     def list_for_export(self, query: TicketFilterQuery, principal: Principal, *, limit: int = 5000) -> list[TicketModel]:
         filtered = self._filtered(query, principal)

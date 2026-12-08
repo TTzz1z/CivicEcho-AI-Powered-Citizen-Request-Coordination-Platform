@@ -1,7 +1,8 @@
 """Shared SLA states and deadline predicates for ticket read and worker paths."""
 from datetime import timedelta
 
-from sqlalchemy import and_, case, exists, func, or_, select
+from sqlalchemy import BigInteger, and_, any_, bindparam, case, exists, func, or_, select
+from sqlalchemy.dialects.postgresql import ARRAY
 
 from .models import SlaCalendarModel, TicketModel, TicketRoundModel
 
@@ -22,104 +23,69 @@ def active_deadline_matches(predicate):
     )
 
 
-def calendar_thresholds(db, now, due_soon_hours):
-    """Calculate each immutable working-calendar threshold once per query."""
-    from .services.ticket_rounds import add_service_time, _intervals
-    active_calendar = case((TicketModel.status == "pending", TicketRoundModel.accept_calendar_id),
-                           else_=TicketRoundModel.calendar_id)
-    used = (select(active_calendar).join(TicketModel, and_(
-        TicketRoundModel.ticket_id == TicketModel.ticket_id,
-        TicketRoundModel.number == func.coalesce(TicketModel.handling_round, 1),
-    )).where(TicketModel.status.in_(OPEN_STATUSES)))
-    calendars = db.scalars(select(SlaCalendarModel).where(
-        SlaCalendarModel.mode == "working", SlaCalendarModel.id.in_(used),
-    )).all()
-    thresholds = {}
-    for calendar in calendars:
-        boundary = add_service_time(now, timedelta(hours=due_soon_hours), calendar)
-        # Include non-working gaps after an exact boundary: no service time
-        # elapses until the next interval starts.
-        thresholds[calendar.id] = next(_intervals(calendar, boundary))[0]
-    return thresholds
-
-
-def sla_filter(state, now, due_soon_hours, thresholds=None):
-    if state == "not_applicable":
-        return TicketModel.status == "rejected"
-    if state == "completed_late":
-        return and_(TicketModel.status.in_(COMPLETED_STATUSES),
-                    func.coalesce(TicketModel.resolved_at, TicketModel.closed_at) > TicketModel.resolve_due_at)
-    is_open = TicketModel.status.in_(OPEN_STATUSES)
-    counting = TicketModel.sla_paused_at.is_(None)
-    threshold = now + timedelta(hours=due_soon_hours)
-    if thresholds:
-        calendar_id = case((TicketModel.status == "pending", TicketRoundModel.accept_calendar_id),
-                           else_=TicketRoundModel.calendar_id)
-        round_calendar = (select(calendar_id).where(
+def working_calendar_warnings(db, now, due_soon_hours):
+    """Use the immutable calendar for open tickets whose deadline still lies ahead."""
+    active_calendar_id = case(
+        (TicketModel.status == "pending", TicketRoundModel.accept_calendar_id),
+        else_=TicketRoundModel.calendar_id,
+    )
+    rows = db.execute(
+        select(TicketModel.id, TicketModel.status, TicketModel.created_at, TicketModel.accepted_at,
+               TicketModel.accept_due_at, TicketModel.resolve_due_at, SlaCalendarModel)
+        .join(TicketRoundModel, and_(
             TicketRoundModel.ticket_id == TicketModel.ticket_id,
             TicketRoundModel.number == func.coalesce(TicketModel.handling_round, 1),
-        ).correlate(TicketModel).scalar_subquery())
-        threshold = case(*[(round_calendar == key, value) for key, value in thresholds.items()], else_=threshold)
+        ))
+        .join(SlaCalendarModel, SlaCalendarModel.id == active_calendar_id)
+        .where(SlaCalendarModel.mode == "working", TicketModel.sla_paused_at.is_(None),
+               active_deadline_matches(lambda deadline: deadline >= now))
+    )
+    working, due_soon = [], []
+    for row in rows:
+        working.append(row.id)
+        if _is_due_soon(row, now, due_soon_hours, row.SlaCalendarModel):
+            due_soon.append(row.id)
+    return working, due_soon
+
+
+def sla_filter(state, now, due_soon_hours, working_warnings=None):
+    if state == "not_applicable":
+        return TicketModel.status == "rejected"
+    if state in {"completed_late", "completed_on_time"}:
+        finished = func.coalesce(TicketModel.resolved_at, TicketModel.closed_at)
+        late = func.coalesce(finished > TicketModel.resolve_due_at, False)
+        return and_(TicketModel.status.in_(COMPLETED_STATUSES), late if state == "completed_late" else ~late)
+
+    is_open = TicketModel.status.in_(OPEN_STATUSES)
+    counting = TicketModel.sla_paused_at.is_(None)
     if state == "paused":
         return and_(is_open, ~counting)
     if state == "overdue":
         return and_(counting, active_deadline_matches(lambda deadline: deadline < now))
+
+    deadline = case((TicketModel.status == "pending", TicketModel.accept_due_at),
+                    else_=TicketModel.resolve_due_at)
+    start = case((TicketModel.status == "pending", TicketModel.created_at),
+                 else_=func.coalesce(TicketModel.accepted_at, TicketModel.created_at))
+    continuous_limit = case(
+        (deadline > start, func.greatest((deadline - start) / 4, timedelta(seconds=1))),
+        else_=timedelta(hours=due_soon_hours),
+    )
+    warning = deadline - now <= continuous_limit
+    if working_warnings:
+        working, due_soon = working_warnings
+        if working:
+            # Array binds keep the statement bounded even with many active tickets.
+            warning = case(
+                (TicketModel.id == any_(bindparam("working_sla_ids", working, type_=ARRAY(BigInteger))),
+                 TicketModel.id == any_(bindparam("warning_sla_ids", due_soon, type_=ARRAY(BigInteger)))),
+                else_=warning,
+            )
+
+    active = and_(is_open, counting, deadline >= now)
     if state == "due_soon":
-        fixed = and_(counting, active_deadline_matches(lambda deadline: deadline.between(now, threshold)))
-        # Last quarter of a known budget. Unknown budgets keep the fixed window
-        # so older rows and tests without a start time stay comparable.
-        pending_start = TicketModel.created_at
-        resolve_start = func.coalesce(TicketModel.accepted_at, TicketModel.created_at)
-        pending_known = and_(
-            TicketModel.status == "pending",
-            pending_start.is_not(None),
-            TicketModel.accept_due_at.is_not(None),
-            TicketModel.accept_due_at >= now,
-            TicketModel.accept_due_at - now <= (TicketModel.accept_due_at - pending_start) / 4,
-        )
-        resolve_known = and_(
-            TicketModel.status.in_(OPEN_STATUSES[1:]),
-            resolve_start.is_not(None),
-            TicketModel.resolve_due_at.is_not(None),
-            TicketModel.resolve_due_at >= now,
-            TicketModel.resolve_due_at - now <= (TicketModel.resolve_due_at - resolve_start) / 4,
-        )
-        unknown = and_(fixed, or_(
-            and_(TicketModel.status == "pending", pending_start.is_(None)),
-            and_(TicketModel.status != "pending", TicketModel.accepted_at.is_(None), TicketModel.created_at.is_(None)),
-        ))
-        return and_(counting, or_(pending_known, resolve_known, unknown))
-    if state == "completed_on_time":
-        finished = func.coalesce(TicketModel.resolved_at, TicketModel.closed_at)
-        return and_(
-            TicketModel.status.in_(COMPLETED_STATUSES),
-            or_(TicketModel.resolve_due_at.is_(None), finished <= TicketModel.resolve_due_at),
-        )
-    legacy_on_track = and_(counting, active_deadline_matches(
-        lambda deadline: or_(deadline.is_(None), deadline > threshold),
-    ), or_(
-        and_(TicketModel.status == "pending", TicketModel.created_at.is_(None)),
-        and_(TicketModel.status != "pending", TicketModel.accepted_at.is_(None), TicketModel.created_at.is_(None)),
-    ))
-    known_on_track = and_(counting, or_(
-        and_(
-            TicketModel.status == "pending",
-            TicketModel.created_at.is_not(None),
-            TicketModel.accept_due_at.is_not(None),
-            TicketModel.accept_due_at > now,
-            TicketModel.accept_due_at - now > (TicketModel.accept_due_at - TicketModel.created_at) / 4,
-        ),
-        and_(
-            TicketModel.status.in_(OPEN_STATUSES[1:]),
-            func.coalesce(TicketModel.accepted_at, TicketModel.created_at).is_not(None),
-            TicketModel.resolve_due_at.is_not(None),
-            TicketModel.resolve_due_at > now,
-            TicketModel.resolve_due_at - now > (
-                TicketModel.resolve_due_at - func.coalesce(TicketModel.accepted_at, TicketModel.created_at)
-            ) / 4,
-        ),
-    ))
-    return or_(known_on_track, legacy_on_track)
+        return and_(active, warning)
+    return and_(is_open, counting, or_(deadline.is_(None), and_(active, ~warning)))
 
 
 def historical_completed_late():
@@ -154,26 +120,22 @@ def ticket_sla(ticket, now, due_soon_hours, calendar=None):
         state = "on_track"
     elif deadline < now:
         state = "overdue"
-    elif remaining is not None and remaining <= _due_soon_limit(ticket, deadline, calendar, due_soon_hours):
+    elif _is_due_soon(ticket, now, due_soon_hours, calendar):
         state = "due_soon"
     else:
         state = "on_track"
     return remaining, state, late
 
 
-def _due_soon_limit(ticket, deadline, calendar, due_soon_hours):
-    """Warn in the last quarter of the current budget.
-
-    A fixed window longer than the budget marks a brand-new ticket as due
-    immediately. When the budget cannot be derived, keep the configured window.
-    """
+def _is_due_soon(ticket, now, due_soon_hours, calendar):
     from .services.ticket_rounds import service_seconds
-    if ticket.status == "pending":
-        start = getattr(ticket, "created_at", None)
-    else:
-        start = getattr(ticket, "accepted_at", None) or getattr(ticket, "created_at", None)
-    if start and deadline:
-        budget = int(service_seconds(start, deadline, calendar))
-        if budget > 0:
-            return max(budget // 4, 1)
-    return due_soon_hours * 3600
+
+    start = getattr(ticket, "created_at", None)
+    if ticket.status != "pending":
+        start = getattr(ticket, "accepted_at", None) or start
+    deadline = active_deadline(ticket)
+    budget = service_seconds(start, deadline, calendar) if start else 0
+    # The last quarter of the budget, with a fixed window for older records
+    # without a usable starting point.
+    limit = max(budget / 4, 1) if budget > 0 else due_soon_hours * 3600
+    return service_seconds(now, deadline, calendar) <= limit

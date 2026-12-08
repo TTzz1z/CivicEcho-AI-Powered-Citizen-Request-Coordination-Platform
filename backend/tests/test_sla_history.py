@@ -5,11 +5,11 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, func, select, text
+from sqlalchemy import func, select
 
 from app.database import SessionLocal
 from app.main import app
-from app.models import TicketModel, UserModel
+from app.models import TicketModel, TicketRoundModel, UserModel
 from app.security import create_access_token
 from app.sla import historical_completed_late, sla_filter, ticket_sla
 
@@ -25,43 +25,49 @@ def ticket(status, due, resolved=None, paused=None):
 def test_current_status_is_exclusive_and_uses_completion_time():
     due = NOW - timedelta(hours=1)
     assert ticket_sla(ticket('resolved', due, due + timedelta(minutes=5)), NOW, 2) == (-300, 'completed_late', True)
-    assert ticket_sla(ticket('resolved', due, due), NOW, 2) == (0, 'on_track', False)
+    assert ticket_sla(ticket('resolved', due, due), NOW, 2) == (None, 'completed_on_time', False)
     assert ticket_sla(ticket('processing', due), NOW, 2)[1] == 'overdue'
     assert ticket_sla(ticket('processing', due, paused=NOW), NOW, 2)[1] == 'paused'
     assert ticket_sla(ticket('rejected', due), NOW, 2) == (None, 'not_applicable', False)
 
 
 def test_sql_states_and_historical_count_cover_reopening_and_legacy():
-    engine = create_engine('sqlite://')
+    prefix = uuid4().hex[:8] + "-"
     due = NOW - timedelta(hours=1)
     late = due + timedelta(minutes=5)
-    with engine.begin() as db:
-        db.execute(text('CREATE TABLE tickets (id INTEGER PRIMARY KEY, ticket_id TEXT, status TEXT, accept_due_at DATETIME, resolve_due_at DATETIME, resolved_at DATETIME, closed_at DATETIME, sla_paused_at DATETIME)'))
-        db.execute(text('CREATE TABLE ticket_rounds (ticket_id TEXT, number INTEGER, final_status TEXT, finished_at DATETIME, resolve_due_at DATETIME)'))
+    with SessionLocal() as db:
         rows = [
-            (1, 'late', 'resolved', due, late),
-            (2, 'reopened', 'processing', NOW + timedelta(hours=4), None),
-            (3, 'current_overdue', 'processing', due, None),
-            (4, 'rejected', 'rejected', due, None),
-            (5, 'on_time', 'closed', due, due),
-            (6, 'legacy', 'closed', due, late),
+            ('late', 'resolved', due, late),
+            ('reopened', 'processing', NOW + timedelta(hours=4), None),
+            ('current_overdue', 'processing', due, None),
+            ('rejected', 'rejected', due, None),
+            ('on_time', 'closed', due, due),
+            ('legacy', 'closed', due, late),
         ]
-        for id_, key, status, deadline, resolved in rows:
-            db.execute(text('INSERT INTO tickets (id,ticket_id,status,resolve_due_at,resolved_at) VALUES (:id,:key,:status,:due,:resolved)'),
-                       dict(id=id_, key=key, status=status, due=deadline, resolved=resolved))
+        for key, status, deadline, resolved in rows:
+            db.add(TicketModel(ticket_id=prefix + key, idempotency_key=uuid4().hex,
+                               request_type="投诉", description="SLA 历史", location="测试地点",
+                               status=status, resolve_due_at=deadline, resolved_at=resolved,
+                               created_at=NOW - timedelta(hours=2)))
+        db.flush()
         # Two late rounds still represent one ticket; rejected rounds never count.
-        for number in (1, 2):
-            db.execute(text('INSERT INTO ticket_rounds VALUES (:key,:number,:status,:finished,:due)'),
-                       dict(key='reopened', number=number, status='resolved', finished=late, due=due))
-        db.execute(text('INSERT INTO ticket_rounds VALUES (:key,1,:status,:finished,:due)'),
-                   dict(key='rejected', status='rejected', finished=late, due=due))
+        for key, number, final in [('reopened', 1, 'resolved'), ('reopened', 2, 'resolved'), ('rejected', 1, 'rejected')]:
+            db.add(TicketRoundModel(ticket_id=prefix + key, number=number, started_at=NOW - timedelta(hours=2),
+                                    final_status=final, finished_at=late, resolve_due_at=due))
+        db.flush()
+        scoped = TicketModel.ticket_id.startswith(prefix)
+
         def ids(state):
-            return set(db.scalars(select(TicketModel.ticket_id).where(sla_filter(state, NOW, 2))))
+            rows = db.scalars(select(TicketModel.ticket_id).where(scoped, sla_filter(state, NOW, 2)))
+            return {row.removeprefix(prefix) for row in rows}
+
         assert ids('completed_late') == {'late', 'legacy'}
-        assert ids('on_track') == {'reopened', 'on_time'}
+        assert ids('completed_on_time') == {'on_time'}
+        assert ids('on_track') == {'reopened'}
         assert ids('overdue') == {'current_overdue'}
         assert ids('not_applicable') == {'rejected'}
-        assert db.scalar(select(func.count()).select_from(TicketModel).where(historical_completed_late())) == 3
+        assert db.scalar(select(func.count()).select_from(TicketModel).where(scoped, historical_completed_late())) == 3
+
 
 
 def test_late_completion_api_export_and_appeal_preserve_history():

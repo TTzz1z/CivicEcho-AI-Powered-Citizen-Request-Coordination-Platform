@@ -28,7 +28,7 @@ from .models import (
 )
 from .rate_limit import LoginRateLimiter
 from .repositories.aftercare import AftercareRepository, notify_user_channel
-from .services.ticket_rounds import add_service_time, latest_calendar, round_calendar, service_day
+from .services.ticket_rounds import active_round_calendar, add_service_time, latest_calendar, round_calendar, service_day
 from .sla import ticket_sla
 from .storage import get_kb_object_storage, get_object_storage
 
@@ -137,8 +137,8 @@ def _recipients_for_ticket(event_type: str, ticket: TicketModel, db) -> set[int]
     """
     recipients: set[int] = set()
     if event_type == "ticket_due_soon":
-        if ticket.status == "pending":
-            # Pending: notify only the duty agent (not all agents)
+        if ticket.status == "pending" or (ticket.status == "accepted" and not ticket.assigned_department_id):
+            # The duty agent owns intake and the wait for initial dispatch.
             recipients.update(_duty_agent_ids(db))
         else:
             # assigned/processing: notify assigned_user + primary dept staff + work order assignees
@@ -207,30 +207,25 @@ def scan_due_soon(db) -> int:
     settings = get_settings()
     now = datetime.now(timezone.utc)
     threshold = now + timedelta(hours=settings.worker_due_soon_hours)
-    # The ticket page uses working-time remaining. Keep the notice on that
-    # same judgment, and drop rows the clock-time SQL filter would mark early.
-    tickets = []
-    for ticket in AftercareRepository(db).due_soon_tickets(threshold, now=now):
-        calendar = round_calendar(db, ticket)
-        if ticket_sla(ticket, now, settings.worker_due_soon_hours, calendar)[1] == "due_soon":
-            tickets.append(ticket)
+    tickets = AftercareRepository(db).due_soon_tickets(threshold, now=now)
 
     created = 0
     threshold_level = "due_soon"
     for ticket in tickets:
+        remaining, state, _ = ticket_sla(
+            ticket, now, settings.worker_due_soon_hours, active_round_calendar(db, ticket),
+        )
+        if state != "due_soon" or remaining is None:
+            continue
         deadline = ticket.accept_due_at if ticket.status == "pending" else ticket.resolve_due_at
         occurrence = deadline.isoformat() if deadline else str(ticket.version)
         handling_round = ticket.handling_round or 1
         recipients = _recipients_for_ticket("ticket_due_soon", ticket, db)
+        hours, minutes = divmod(remaining // 60, 60)
+        content = f"工单 {ticket.ticket_id} 已进入当前时限的后段，剩余约 {hours} 小时 {minutes} 分钟，请及时处理。"
         for user_id in recipients:
             # P0-G: idempotency key = event_type:ticket_id:r{handling_round}:{threshold_level}:{occurrence}:user_id
             idempotency_key = f"ticket_due_soon:{ticket.ticket_id}:r{handling_round}:{threshold_level}:{occurrence}:{user_id}"
-            remaining = int((deadline - now).total_seconds()) if deadline and deadline > now else None
-            if remaining is None:
-                content = f"工单 {ticket.ticket_id} 已进入当前办理时限的后段，请及时处理。"
-            else:
-                hours, minutes = divmod(remaining // 60, 60)
-                content = f"工单 {ticket.ticket_id} 已进入当前时限的后段，剩余约 {hours} 小时 {minutes} 分钟，请及时处理。"
             inserted_id = db.scalar(insert(NotificationOutboxModel).values(
                 id=str(uuid4()),
                 event_type="ticket_due_soon",

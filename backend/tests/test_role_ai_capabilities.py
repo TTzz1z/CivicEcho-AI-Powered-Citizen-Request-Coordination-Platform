@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -14,6 +16,7 @@ from app.services.ai_service import (
     DEFAULT_INTAKE_NOTICE,
     AiService,
 )
+from app.services.kb_service import KnowledgeBaseService
 
 
 class _Ticket:
@@ -172,6 +175,38 @@ def test_department_handling_placeholder_without_facts():
     assert result["verification_checklist"]
     assert result["handling_plan"]
     assert "已经修复" not in result["reply_draft"]
+
+
+def test_primary_submission_facts_enter_both_model_contexts_with_redaction(monkeypatch):
+    ticket = _Ticket(status="processing", resolution_summary="主单确认照明恢复")
+    ticket.work_orders = [SimpleNamespace(
+        task_type="primary", status="submitted", result_summary="主办检查旧灯具",
+        result_measures="更换灯具，联系 13800138000", public_content="现场试亮通过",
+    )]
+    service = AiService(_Repo(ticket), _Audit(), _Settings())
+    context = service._llm_context(ticket, CAP_HANDLING_ASSISTANT)
+    assert context["facts_sufficient"] == "是"
+    assert context["resolution_summary"] == "主单确认照明恢复"
+    assert context["resolution_measures"] == "更换灯具，联系 [已脱敏手机号]"
+    assert context["public_reply"] == "现场试亮通过"
+
+    knowledge = KnowledgeBaseService(_FakeDb())
+    monkeypatch.setattr(knowledge, "retrieve", lambda *args, **kwargs: {
+        "chunks": [{"document": {"id": 1, "title": "路灯报修指南"}, "content": "记录现场处置情况"}],
+    })
+    monkeypatch.setattr(knowledge, "_persist_ticket_advice", lambda ticket, principal, result: result)
+    monkeypatch.setattr("app.services.kb_service.AiUsageRecorder", Mock())
+    model = SimpleNamespace(available=True, provider="mock", complete_raw=Mock(
+        return_value=SimpleNamespace(success=False, error="offline test"),
+    ))
+    monkeypatch.setattr("app.services.kb_service.get_llm_client", lambda: model)
+    result = knowledge.ticket_advice(ticket, _principal("department_staff", 7))
+    prompt = model.complete_raw.call_args.kwargs["user"]
+    for value in (context["resolution_summary"], context["resolution_measures"], context["public_reply"]):
+        assert value in prompt
+    assert "13800138000" not in prompt
+    assert result["advisory_only"] is True
+    assert ticket.status == "processing" and ticket.public_reply == ""
 
 
 def test_citizen_cannot_call_triage_or_handling():

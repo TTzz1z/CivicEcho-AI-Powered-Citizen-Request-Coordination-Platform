@@ -22,6 +22,7 @@ from ..time_normalization import normalize_chinese_time
 from .work_order_service import WorkOrderService
 from .incidents import active_link, ticket_incident_summary
 from .ticket_rounds import active_round_calendar, add_service_time, latest_calendar, resume_deadline, round_calendar, save_round, service_seconds
+from .ticket_workflow import require_supplement_submitted
 
 
 logger = logging.getLogger(__name__)
@@ -315,6 +316,8 @@ class TicketService:
             raise
         if ticket.version != version:
             raise VersionConflict()
+        if action in {"accept", "assign"}:
+            require_supplement_submitted(ticket)
         if action in {"assign", "process", "resolve"} and self._db() is not None and active_link(self._db(), ticket.ticket_id):
             raise BusinessError("INCIDENT_MANAGED_TICKET", "共同处置须通过事件办理及逐单复核", 409)
         new_status = TRANSITIONS.get(ticket.status, {}).get(action)
@@ -377,8 +380,6 @@ class TicketService:
                 raise BusinessError("CATEGORY_UNAVAILABLE", "分类不存在或已停用", 409)
             if self.categories.has_active_children(category.id):
                 raise BusinessError("CATEGORY_NOT_LEAF", "工单必须选择末级分类", 422)
-        if ticket.collaboration_status == "awaiting_citizen":
-            raise BusinessError("SUPPLEMENT_PENDING", "市民尚未提交补充材料，请等待后再受理或派发", 409)
         now = datetime.now(timezone.utc)
         calendar = latest_calendar(self._db())
         updates = {
@@ -417,9 +418,6 @@ class TicketService:
         }, history_content=f"不予受理：{rejection_detail}", visibility="public")
 
     def assign(self, ticket_id, version, remark, department_id, assigned_user_id, principal):
-        current = self.get(ticket_id)
-        if current.collaboration_status == "awaiting_citizen":
-            raise BusinessError("SUPPLEMENT_PENDING", "市民尚未提交补充材料，请等待后再受理或派发", 409)
         if not self.departments:
             raise BusinessError("DEPARTMENT_UNAVAILABLE", "部门服务不可用", 503)
         department = self.departments.get(department_id)
@@ -501,13 +499,11 @@ class TicketService:
             seen.add(tid)
 
             try:
-                if not payload.versions or tid not in payload.versions:
-                    raise BusinessError("VERSION_REQUIRED", "批量派发必须带上这张工单的版本号", 409)
                 ticket = self.repository.get(tid)
                 if not ticket:
                     raise TicketNotFound(tid)
-                if ticket.collaboration_status == "awaiting_citizen":
-                    raise BusinessError("SUPPLEMENT_PENDING", "市民尚未提交补充材料，请等待后再受理或派发", 409)
+                if not payload.versions or tid not in payload.versions:
+                    raise BusinessError("VERSION_REQUIRED", "批量派发必须带上这张工单的版本号", 409)
                 expected_version = payload.versions[tid]
                 updated_dto = self._transition(
                     tid,

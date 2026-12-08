@@ -340,7 +340,7 @@ export function AftercarePage() {
           <div className="aftercare-section-head">
             <div>
               <h2 id="dissatisfied-heading" className="aftercare-section-title">不满意待回访</h2>
-              <p className="aftercare-section-desc">最新评价是不满意、且没有待审申诉。申诉驳回后仍留在这里，直到记下电话回访。</p>
+              <p className="aftercare-section-desc">本轮评价为不满意、且没有待审申诉的工单。完成本轮回访后移出队列。</p>
             </div>
             <Link to={`${user?.role === 'admin' ? '/admin' : '/agent'}/tickets?work_queue=dissatisfied_followup`}>在工单台查看</Link>
           </div>

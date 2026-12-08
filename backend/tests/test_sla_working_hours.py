@@ -1,11 +1,18 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 from types import SimpleNamespace
 
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from app.models import TicketModel
+from app import worker
+from app.database import engine
+from app.models import (
+    DepartmentModel, NotificationOutboxModel, SlaCalendarModel, TicketModel, TicketRoundModel, UserModel,
+)
+from app.repositories.aftercare import AftercareRepository
 from app.services.ticket_rounds import add_service_time, service_seconds
-from app.sla import calendar_thresholds, sla_filter, ticket_sla
+from app.sla import sla_filter, ticket_sla, working_calendar_warnings
 
 
 def test_working_hours_weekend_holiday_and_continuous():
@@ -24,35 +31,83 @@ def test_working_hours_weekend_holiday_and_continuous():
     assert add_service_time(friday, timedelta(hours=4), calendar) == tuesday
     assert service_seconds(friday, tuesday, calendar) == 4 * 3600
     assert service_seconds(tuesday, friday, calendar) == -4 * 3600
-    # A non-working interval after an exact threshold is still within four hours.
-    calendar.id = 4
-    calendar.overrides = {}
-    calendar.weekly = {str(n): [[540, 720], [840, 1020]] for n in range(5)}
-    class Calendars:
-        def scalars(self, _query):
-            return SimpleNamespace(all=lambda: [calendar])
-    assert calendar_thresholds(Calendars(), friday, 4)[4] == datetime.fromisoformat('2026-11-30T14:00:00+08:00')
 
 
-def test_sql_uses_the_snapshot_for_each_deadline_and_keeps_continuous_fallback():
-    friday = datetime.fromisoformat('2026-11-27T08:00:00+00:00')
-    monday = datetime.fromisoformat('2026-11-30T04:00:00+00:00')
-    tuesday = datetime.fromisoformat('2026-12-01T04:00:00+00:00')
-    engine = create_engine('sqlite://')
-    with engine.begin() as db:
-        db.execute(text('CREATE TABLE tickets (id INTEGER, ticket_id TEXT, handling_round INTEGER, status TEXT, accept_due_at DATETIME, resolve_due_at DATETIME, sla_paused_at DATETIME, resolved_at DATETIME, closed_at DATETIME, created_at DATETIME, accepted_at DATETIME)'))
-        db.execute(text('CREATE TABLE ticket_rounds (ticket_id TEXT, number INTEGER, accept_calendar_id INTEGER, calendar_id INTEGER)'))
-        for ident, status, deadline, accept_cal, resolve_cal in [
-            (1, 'pending', monday, 1, None), (2, 'processing', tuesday, None, 2),
-            (3, 'processing', monday, None, None), (4, 'processing', friday + timedelta(hours=2), None, None),
-        ]:
-            db.execute(text('INSERT INTO tickets VALUES (:id,:key,1,:status,:accept,:resolve,NULL,NULL,NULL,NULL,NULL)'),
-                       dict(id=ident, key=str(ident), status=status, accept=deadline if status == 'pending' else None,
-                            resolve=deadline if status != 'pending' else None))
-            db.execute(text('INSERT INTO ticket_rounds VALUES (:key,1,:accept,:resolve)'),
-                       dict(key=str(ident), accept=accept_cal, resolve=resolve_cal))
-        thresholds = {1: monday, 2: tuesday}
-        def ids(state):
-            return set(db.scalars(select(TicketModel.id).where(sla_filter(state, friday, 4, thresholds))))
-        assert ids('due_soon') == {1, 2, 4}
-        assert ids('on_track') == {3}
+
+def test_working_day_warning_matches_list_and_worker_for_both_clocks(monkeypatch):
+    started = datetime(2026, 12, 7, 9, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 7, 16, tzinfo=timezone.utc)
+    deadline = datetime(2026, 12, 8, 10, tzinfo=timezone.utc)
+    marker = uuid4().hex[:8]
+
+    class FrozenClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz is not None else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(worker, "datetime", FrozenClock)
+
+    with engine.connect() as connection, connection.begin(), Session(bind=connection, join_transaction_mode="create_savepoint") as db:
+        dept = DepartmentModel(code=marker, name=f"时限测试部门 {marker}")
+        calendar = SlaCalendarModel(timezone="UTC", mode="working",
+                                    weekly={str(d): [[540, 1020]] for d in range(5)}, overrides={})
+        db.add_all([dept, calendar])
+        db.flush()
+        staff = UserModel(username=f"staff_{marker}", display_name="承办人", password_hash="unused",
+                          role="department_staff", department_id=dept.id)
+        db.add(staff)
+        db.flush()
+
+        def add_ticket(label, status, working, *, paused=False):
+            row = TicketModel(ticket_id=f"SLA-{marker}-{label}", idempotency_key=uuid4().hex,
+                              request_type="投诉", description="工作日预警", location="测试路", status=status,
+                              created_at=started, accepted_at=started if status != "pending" else None,
+                              accept_due_at=deadline if status == "pending" else None,
+                              resolve_due_at=deadline if status != "pending" else None,
+                              sla_paused_at=now if paused else None)
+            if status == "processing":
+                row.assignee = staff
+                row.department = dept
+            db.add(row)
+            db.flush()
+            if working:
+                db.add(TicketRoundModel(ticket_id=row.ticket_id, number=1, started_at=started,
+                                        accept_calendar_id=calendar.id if status == "pending" else None,
+                                        calendar_id=calendar.id if status != "pending" else None))
+            return row
+
+        pending = add_ticket("intake", "pending", True)
+        awaiting_dispatch = add_ticket("dispatch", "accepted", True)
+        department = add_ticket("dept", "processing", True)
+        continuous = add_ticket("continuous", "processing", False)
+        add_ticket("paused", "processing", True, paused=True)
+        db.flush()
+
+        expected = {pending.ticket_id, awaiting_dispatch.ticket_id, department.ticket_id}
+        scoped = TicketModel.ticket_id.startswith(f"SLA-{marker}-")
+        warnings = working_calendar_warnings(db, now, 4)
+        assert set(db.scalars(select(TicketModel.ticket_id).where(scoped, sla_filter("due_soon", now, 4, warnings)))) == expected
+        assert set(db.scalars(select(TicketModel.ticket_id).where(scoped, sla_filter("on_track", now, 4, warnings)))) == {
+            continuous.ticket_id,
+        }
+        assert ticket_sla(pending, now, 4, calendar)[:2] == (7200, "due_soon")
+        assert ticket_sla(department, now, 4, calendar)[:2] == (7200, "due_soon")
+        assert {row.ticket_id for row in AftercareRepository(db).due_soon_tickets(
+            now + timedelta(hours=4), now=now,
+        ) if marker in row.ticket_id} == expected
+        duty = UserModel(username=f"agent_{marker}", display_name="值班坐席", password_hash="unused", role="agent")
+        db.add(duty)
+        db.flush()
+        monkeypatch.setattr(worker, "_duty_agent_ids", lambda _db: [duty.id])
+
+        worker.scan_due_soon(db)
+        worker.scan_due_soon(db)
+        notified = list(db.scalars(select(NotificationOutboxModel).where(
+            NotificationOutboxModel.ticket_id.startswith(f"SLA-{marker}-"),
+            NotificationOutboxModel.event_type == "ticket_due_soon",
+        )))
+        assert {(item.ticket_id, item.recipient_user_id) for item in notified} == {
+            (pending.ticket_id, duty.id), (awaiting_dispatch.ticket_id, duty.id), (department.ticket_id, staff.id),
+        }
+        assert len(notified) == 3 and all("2 小时 0 分钟" in item.content for item in notified)
+        connection.rollback()

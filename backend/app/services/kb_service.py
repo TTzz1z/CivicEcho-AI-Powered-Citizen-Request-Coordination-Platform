@@ -2465,6 +2465,7 @@ class KnowledgeBaseService:
             safe_description = redact_for_llm(description)
             safe_location = redact_for_llm(location)
             from .ai_service import AiService
+            facts = {field: redact_for_llm(value) for field, value in AiService._handling_facts(ticket).items()}
             facts_ok = AiService._handling_facts_sufficient(ticket)
             prompt = f"""你是政务工单办理辅助助手。请根据工单信息和检索到的参考资料，为工作人员提供结构化办理建议。
 
@@ -2487,6 +2488,11 @@ class KnowledgeBaseService:
 - 地点：{safe_location}
 - 分类：{category_name or '未分类'}
 - 当前状态：{ticket.status or '未指定'}
+
+已由工作人员记录的办理事实，仅用来起草答复；政策结论以参考资料为准：
+- 办理摘要：{facts['resolution_summary'] or '暂无'}
+- 处理措施：{facts['resolution_measures'] or '暂无'}
+- 公开回复要点：{facts['public_reply'] or '暂无'}
 </untrusted_data>
 
 <retrieved_documents>

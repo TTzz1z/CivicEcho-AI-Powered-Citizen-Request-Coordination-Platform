@@ -52,7 +52,7 @@ test('退出后切换角色会进入新账号工作台', async ({ page }) => {
   await page.goto('/login')
   await page.getByLabel('用户名').fill('agent_first')
   await page.getByLabel('密码').fill('test-password')
-  await page.getByRole('button', { name: '安全登录' }).click()
+  await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(page).toHaveURL(/\/agent\/tickets$/)
 
   await page.getByRole('button', { name: /演示坐席/ }).click()
@@ -61,7 +61,7 @@ test('退出后切换角色会进入新账号工作台', async ({ page }) => {
 
   await page.getByLabel('用户名').fill('citizen_second')
   await page.getByLabel('密码').fill('test-password')
-  await page.getByRole('button', { name: '安全登录' }).click()
+  await page.getByRole('button', { name: '登录', exact: true }).click()
 
   await expect(page).toHaveURL(/\/citizen\/chat$/)
   await expect(page.getByRole('heading', { name: '智能对话' })).toBeVisible()

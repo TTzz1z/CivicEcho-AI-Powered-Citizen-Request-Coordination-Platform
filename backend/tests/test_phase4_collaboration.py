@@ -82,6 +82,44 @@ def result_payload(label):
     }
 
 
+def test_pending_supplement_blocks_every_dispatch_entry(actors):
+    citizen, agent = actors["citizen"], actors["agent"]
+    department_id = actors["departments"][0].id
+    ticket = create_ticket(citizen)
+    path = f"/api/v1/tickets/{ticket['ticket_id']}"
+    headers = auth(agent)
+    accepted = client.post(path + "/accept", headers=headers, json={
+        "version": ticket["version"], "remark": "先受理", "priority": "normal",
+    })
+    assert accepted.status_code == 200
+    supplement = client.post(path + "/supplement-request", headers=headers, json={
+        "version": accepted.json()["data"]["version"],
+        "remark": "核对现场", "supplement_reason": "请补充现场照片",
+    })
+    assert supplement.status_code == 200
+    version = supplement.json()["data"]["version"]
+    assignment = {"version": version, "department_id": department_id, "remark": "派发"}
+    order = {"version": version, "department_id": department_id, "task_type": "primary", "instructions": "核对现场"}
+    for endpoint, payload in (("/assign", assignment), ("/work-orders", order)):
+        blocked = client.post(path + endpoint, headers=headers, json=payload)
+        assert blocked.status_code == 409 and blocked.json()["error"]["code"] == "SUPPLEMENT_PENDING"
+    batch = client.post("/api/v1/tickets/batch-assign", headers=headers, json={
+        "ticket_ids": [ticket["ticket_id"]], "department_id": department_id,
+        "versions": {ticket["ticket_id"]: version},
+    })
+    assert batch.status_code == 200
+    assert batch.json()["data"]["failed"][0]["code"] == "SUPPLEMENT_PENDING"
+    detail = client.get(path, headers=headers).json()["data"]
+    assert detail["collaboration_status"] == "awaiting_citizen" and detail["version"] == version
+    assert detail["work_orders"] == []
+    submitted = client.post(path + "/supplement", headers=auth(citizen), json={
+        "version": version, "remark": "材料补齐", "supplement_content": "补充现场情况说明",
+    })
+    assert submitted.status_code == 200
+    order["version"] = submitted.json()["data"]["version"]
+    assert client.post(path + "/work-orders", headers=headers, json=order).status_code == 201
+
+
 def test_multiple_departments_submit_and_primary_summarizes(actors):
     citizen, agent = actors["citizen"], actors["agent"]
     departments = actors["departments"]

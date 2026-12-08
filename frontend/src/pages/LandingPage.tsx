@@ -272,6 +272,8 @@ export function LandingPage() {
                   <span>→</span>
                   <span className="ce-state-node">accepted</span>
                   <span>→</span>
+                  <span className="ce-state-node">assigned</span>
+                  <span>→</span>
                   <span className="ce-state-node dark">processing</span>
                   <span>→</span>
                   <span className="ce-state-node accent">resolved</span>

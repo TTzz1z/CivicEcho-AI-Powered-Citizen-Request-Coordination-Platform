@@ -251,6 +251,8 @@ class WorkOrderService:
             self.audit.log(principal, "return_work_order", resource_type="work_order", resource_id=item.id,
                        details={"reason": remark},
                        commit=False)
+            if item.task_type == "primary" and self.aftercare:
+                self.aftercare.enqueue_now("dispatch_returned", ticket)
             self._commit_unit()
         except Exception:
             self._rollback_unit()
@@ -386,6 +388,8 @@ class WorkOrderService:
             self.audit.log(principal, "submit_for_review", resource_type="ticket", resource_id=ticket.ticket_id,
                        details={"work_order_count": len(orders)},
                        commit=False)
+            if self.aftercare:
+                self.aftercare.enqueue_now("review_requested", ticket)
             self._commit_unit()
         except Exception:
             self._rollback_unit()
@@ -504,6 +508,11 @@ class WorkOrderService:
             self.audit.log(principal, "return_to_department", resource_type="ticket", resource_id=ticket.ticket_id,
                        details={"previous_collaboration_status": previous_collab, "reason": return_reason},
                        commit=False)
+            if self.aftercare and primary is not None:
+                self.aftercare.enqueue_now(
+                    "department_returned", ticket,
+                    recipient_ids=set(self.aftercare._department_user_ids(primary.department_id)),
+                )
             self._commit_unit()
         except Exception:
             self._rollback_unit()

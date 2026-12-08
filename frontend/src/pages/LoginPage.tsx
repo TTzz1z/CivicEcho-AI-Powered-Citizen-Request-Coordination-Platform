@@ -196,7 +196,7 @@ export function LoginPage() {
                 <Form.Item label="密码" name="password" rules={[{ required: true, message: '请输入密码' }]}>
                   <Input.Password autoComplete="current-password" placeholder="请输入密码" />
                 </Form.Item>
-                <Button className="login-submit" type="primary" htmlType="submit" aria-label="安全登录" loading={busy} block>
+                <Button className="login-submit" type="primary" htmlType="submit" aria-label="登录" loading={busy} block>
                   登录
                 </Button>
               </Form>

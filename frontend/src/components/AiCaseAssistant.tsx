@@ -280,12 +280,16 @@ export function AiCaseAssistant({ ticket, embedded = false }: Props) {
                 label: '回复草稿（可编辑 / 复制）',
                 children: (
                   <Space direction="vertical" style={{ width: '100%' }}>
+                    {advice.facts_sufficient === false || !advice.reply_draft ? (
+                      <Alert type="info" showIcon title="尚未形成可对外答复" description="办理事实还不齐，这里不提供可以复制的公开答复。" />
+                    ) : (
                     <Typography.Paragraph
                       copyable={{ icon: [<CopyOutlined key="c" />, '复制草稿'] }}
                       style={{ whiteSpace: 'pre-wrap', marginBottom: 0, background: '#fafafb', border: '1px solid var(--ce-line)', padding: 12, borderRadius: 8 }}
                     >
                       {advice.reply_draft}
                     </Typography.Paragraph>
+                    )}
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                       草稿仅供参考，必须人工核实事实后方可发送。
                     </Typography.Text>

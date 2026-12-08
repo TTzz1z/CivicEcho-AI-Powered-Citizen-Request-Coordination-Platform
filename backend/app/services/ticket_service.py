@@ -160,6 +160,10 @@ class TicketService:
         model_type = TicketDetail if detail else TicketRead
         data = model_type.model_validate(ticket)
         department_name = ticket.department.name if getattr(ticket, "department", None) else None
+        if department_name is None and any(
+            getattr(link, "unlinked_at", None) is None for link in getattr(ticket, "incident_links", ()) or ()
+        ):
+            department_name = "公共事件共同处置"
         updates = {
             "status_label": STATUS_LABELS[ticket.status],
             "department_name": department_name,
@@ -184,7 +188,8 @@ class TicketService:
         budget = (int(service_seconds(start, deadline, calendar))
                   if start and deadline and ticket.handling_round <= 1 and not ticket.total_paused_seconds else None)
         updates.update(remaining_seconds=remaining, sla_budget_seconds=budget, sla_state=sla_state,
-                       is_overdue=sla_state == "overdue" or completed_late, completed_late=completed_late)
+                       is_overdue=sla_state == "overdue" or completed_late, completed_late=completed_late,
+                       reviewer_returned=bool(getattr(ticket, "reviewer_returned", False)))
         if principal.kind == "service":
             updates["contact"] = None
             updates["internal_note"] = None
@@ -372,6 +377,8 @@ class TicketService:
                 raise BusinessError("CATEGORY_UNAVAILABLE", "分类不存在或已停用", 409)
             if self.categories.has_active_children(category.id):
                 raise BusinessError("CATEGORY_NOT_LEAF", "工单必须选择末级分类", 422)
+        if ticket.collaboration_status == "awaiting_citizen":
+            raise BusinessError("SUPPLEMENT_PENDING", "市民尚未提交补充材料，请等待后再受理或派发", 409)
         now = datetime.now(timezone.utc)
         calendar = latest_calendar(self._db())
         updates = {
@@ -410,6 +417,9 @@ class TicketService:
         }, history_content=f"不予受理：{rejection_detail}", visibility="public")
 
     def assign(self, ticket_id, version, remark, department_id, assigned_user_id, principal):
+        current = self.get(ticket_id)
+        if current.collaboration_status == "awaiting_citizen":
+            raise BusinessError("SUPPLEMENT_PENDING", "市民尚未提交补充材料，请等待后再受理或派发", 409)
         if not self.departments:
             raise BusinessError("DEPARTMENT_UNAVAILABLE", "部门服务不可用", 503)
         department = self.departments.get(department_id)
@@ -491,14 +501,14 @@ class TicketService:
             seen.add(tid)
 
             try:
+                if not payload.versions or tid not in payload.versions:
+                    raise BusinessError("VERSION_REQUIRED", "批量派发必须带上这张工单的版本号", 409)
                 ticket = self.repository.get(tid)
                 if not ticket:
                     raise TicketNotFound(tid)
-                expected_version = (
-                    payload.versions[tid]
-                    if payload.versions and tid in payload.versions
-                    else ticket.version
-                )
+                if ticket.collaboration_status == "awaiting_citizen":
+                    raise BusinessError("SUPPLEMENT_PENDING", "市民尚未提交补充材料，请等待后再受理或派发", 409)
+                expected_version = payload.versions[tid]
                 updated_dto = self._transition(
                     tid,
                     "assign",
@@ -682,6 +692,8 @@ class TicketService:
             if not updated:
                 raise VersionConflict()
             self._audit(principal, "submit_ticket_supplement", ticket_id=ticket.ticket_id, commit=False)
+            if self.aftercare:
+                self.aftercare.enqueue_now("supplement_submitted", updated)
             self._commit()
         except Exception:
             self._rollback()

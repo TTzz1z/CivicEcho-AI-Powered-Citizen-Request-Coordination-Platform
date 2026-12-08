@@ -561,9 +561,9 @@ function ResolveAction({ na, onResolve, loading }: { na: KbNoAnswer; onResolve: 
           <Typography.Text type="secondary">问题：{na.query_text}</Typography.Text>
           <Select value={status} onChange={setStatus} style={{ width: '100%' }}
             options={[
-              { value: 'resolved', label: '已解决（已补充政策）' },
-              { value: 'assigned', label: '已分派（待补充政策）' },
-              { value: 'wont_fix', label: '不予处理' },
+              { value: 'resolved', label: '已绑定已发布文档（说明里写文号，不自动改索引）' },
+              { value: 'assigned', label: '权限内无公开文档' },
+              { value: 'wont_fix', label: '确无依据' },
             ]} />
           <Input.TextArea rows={3} placeholder="处理说明（可选）" value={note} onChange={e => setNote(e.target.value)} />
         </Space>

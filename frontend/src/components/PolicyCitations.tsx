@@ -23,6 +23,15 @@ function citationPages(citation: KbCitation) {
   return Number.isSafeInteger(end) && end && end > start ? `第 ${start}–${end} 页` : `第 ${start} 页`
 }
 
+function citationLocator(citation: KbCitation) {
+  const pages = citationPages(citation)
+  if (pages) return pages
+  if (Number.isSafeInteger(citation.chunk_index) && (citation.chunk_index ?? -1) >= 0) {
+    return `无页码 · 第 ${(citation.chunk_index ?? 0) + 1} 节`
+  }
+  return '无页码'
+}
+
 function PolicySourcePreview({ citation }: { citation: KbCitation }) {
   const [file, setFile] = useState<{ blob: Blob; filename: string } | null>(null)
   const [error, setError] = useState('')
@@ -102,7 +111,7 @@ function CitationDetail({ citation }: { citation: KbCitation }) {
         {citation.expires_at && <Tag>有效至：{citation.expires_at.slice(0, 10)}</Tag>}
         {citation.kb_type && <Tag>{kbTypeLabel(citation.kb_type)}</Tag>}
         {(citation.document_version ?? citation.version) != null && <Tag>版本：v{citation.document_version ?? citation.version}</Tag>}
-        {citationPages(citation) && <Tag>{citationPages(citation)}</Tag>}
+        <Tag>{citationLocator(citation)}</Tag>
       </Space>
     </div>
   )
@@ -189,13 +198,13 @@ function PolicyCitationsContent({ citations, noEvidence, compact, canReadDocumen
                 {c.doc_number && <Typography.Text type="secondary">{c.doc_number}</Typography.Text>}
                 {authority && <Tag>{authority}</Tag>}
                 {(c.document_version ?? c.version) != null && <Tag>版本：v{c.document_version ?? c.version}</Tag>}
-                {citationPages(c) && <Tag>{citationPages(c)}</Tag>}
+                <Tag>{citationLocator(c)}</Tag>
                 <Tag color="green">有效</Tag>
               </Space>
             ),
             children: <>
               {sources.map(source => <div key={source.index}>
-                <Typography.Text strong>来源{source.index}{citationPages(source) ? ` · ${citationPages(source)}` : ''}</Typography.Text>
+                <Typography.Text strong>来源{source.index} · {citationLocator(source)}</Typography.Text>
                 <CitationDetail citation={source} />
                 <Button type="link" onClick={() => setSelected(source)} aria-label={`查看详情：${source.title}${sources.length > 1 ? ` 来源${source.index}` : ''}`} style={{ paddingInline: 0 }}>查看详情</Button>
               </div>)}

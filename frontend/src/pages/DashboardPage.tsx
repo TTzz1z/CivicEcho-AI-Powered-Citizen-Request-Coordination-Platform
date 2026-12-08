@@ -128,6 +128,14 @@ export function DashboardPage() {
     {!data ? query.isError ? <WorkspaceError error={query.error} fallback="运营数据加载失败。" retry={() => void query.refetch()} />
       : <Card className="surface"><WorkspaceLoading label="加载运营数据" /></Card> : <>
       {query.isError && <WorkspaceError error={query.error} fallback="刷新失败，暂时展示上一次加载的数据。" retry={() => void query.refetch()} />}
+      <nav className="ops-intervention" aria-label="需要介入的工单">
+        <Link to="/admin/tickets?work_queue=awaiting_summary"><span>待汇总</span><strong>{data.intervention?.awaiting_summary ?? 0}</strong></Link>
+        <Link to="/admin/tickets?work_queue=awaiting_review"><span>待复核</span><strong>{data.intervention?.awaiting_review ?? 0}</strong></Link>
+        <Link to="/admin/tickets?work_queue=returned"><span>被退回</span><strong>{data.intervention?.returned ?? 0}</strong></Link>
+        <Link to="/admin/tickets?work_queue=awaiting_citizen"><span>待市民补充</span><strong>{data.intervention?.awaiting_citizen ?? 0}</strong></Link>
+        <Link to="/admin/tickets?work_queue=dissatisfied_followup"><span>不满意待回访</span><strong>{data.intervention?.dissatisfied_followup ?? 0}</strong></Link>
+        <Link to="/admin/aftercare"><span>待审申诉</span><strong>{data.intervention?.pending_appeals ?? 0}</strong></Link>
+      </nav>
       <section className="ops-metrics" aria-label="运营指标">
         {data.metrics.map((metric) => {
           const Icon = metricIcons[metric.key as keyof typeof metricIcons] ?? ClockCircleOutlined
@@ -143,6 +151,7 @@ export function DashboardPage() {
           </article>
         })}
       </section>
+      <p className="ops-sla-history">已超时和即将超时含历史未办结，不代表今天新登记的工单。</p>
       {data.sla_history && <p className="ops-sla-history">历史超时办结：{data.sla_history.completed_late} 件工单（按工单去重，含重新办理的工单）</p>}
       <GovernanceOverview counts={data.initiative_counts} />
       <section className="ops-ai-strip surface" aria-label="AI 辅助效能概况">
@@ -201,7 +210,7 @@ export function DashboardPage() {
         </Card>
       </div>
       <div className="ops-secondary">
-        <Card title="部门办理时限" className="surface" styles={{ body: { padding: 0 } }}>
+        <Card title="部门办理时限" className="surface" extra={<span className="ops-chart-hint">按主单责任部门，协办不计入</span>} styles={{ body: { padding: 0 } }}>
           <WorkspaceTableRegion label="部门 SLA 统计">
             <Table
               size="small"

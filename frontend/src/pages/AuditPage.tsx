@@ -145,6 +145,7 @@ function formatAuditOutcome(outcome: string) {
 }
 
 function formatActor(row: AuditLog) {
+  if (row.actor_name) return row.actor_name
   if (row.actor_user_id) return `用户 #${row.actor_user_id}`
   return ACTOR_TYPE_LABELS[row.actor_type] || row.actor_type
 }
@@ -284,7 +285,7 @@ export function AuditPage() {
               </span>
             ),
           },
-          { key: 'actor', label: '操作者', children: formatActor(selected) },
+          { key: 'actor', label: '操作者', children: selected.actor_user_id ? `${formatActor(selected)}（用户 #${selected.actor_user_id}）` : formatActor(selected) },
           { key: 'resource', label: '涉及资源', children: renderResource(selected) },
           {
             key: 'outcome',

@@ -17,7 +17,7 @@ import { useAuth } from '../auth/AuthContext'
 import type { Priority, Ticket, TicketBatchAssignResult, TicketFilters, TicketStatus } from '../types'
 const {RangePicker}=DatePicker
 const priorityOptions=[{value:'normal',label:'普通'},{value:'expedited',label:'加急'},{value:'urgent',label:'紧急'},{value:'major',label:'重大事件'}]
-const slaOptions=[{value:'due_soon',label:'即将超时'},{value:'overdue',label:'已超时'},{value:'paused',label:'计时暂停'},{value:'on_track',label:'时限正常'},{value:'completed_late',label:'超时办结'},{value:'not_applicable',label:'不适用'}]
+const slaOptions=[{value:'due_soon',label:'即将超时'},{value:'overdue',label:'已超时'},{value:'paused',label:'计时暂停'},{value:'on_track',label:'时限正常'},{value:'completed_on_time',label:'按时办结'},{value:'completed_late',label:'超时办结'},{value:'not_applicable',label:'不适用'}]
 
 export function TicketsPage(){
   const {user}=useAuth();const {message}=App.useApp();const qc=useQueryClient();const [params,setParams]=useSearchParams();const categories=useQuery({queryKey:['categories'],queryFn:listCategories})
@@ -81,18 +81,33 @@ export function TicketsPage(){
   <Card className="surface ticket-filters" styles={{body:{padding:'12px 16px'}}}>
     {isDepartment && <DepartmentQueueTabs filters={filters} onChange={update} />}
     {(user?.role === 'agent' || user?.role === 'admin') && <Space wrap className="ticket-quick-views" align="center">
-      <Button type={!filters.status && !filters.work_queue && !filters.sla_state ? 'primary' : 'default'}
-        aria-pressed={!filters.status && !filters.work_queue && !filters.sla_state}
-        onClick={() => update({ ...filters, page: 1, status: undefined, work_queue: undefined, sla_state: undefined })}>全部队列</Button>
+      <Button type={!filters.status && !filters.work_queue && !filters.sla_state && filters.sort !== 'deadline' && filters.sort !== 'handoff' ? 'primary' : 'default'}
+        aria-pressed={!filters.status && !filters.work_queue && !filters.sla_state && filters.sort !== 'deadline' && filters.sort !== 'handoff'}
+        onClick={() => update({ ...filters, page: 1, status: undefined, work_queue: undefined, sla_state: undefined, sort: 'created_at', order: 'desc' })}>全部队列</Button>
+      <Button type={filters.sort === 'handoff' && !filters.work_queue && !filters.sla_state ? 'primary' : 'default'}
+        aria-pressed={filters.sort === 'handoff' && !filters.work_queue && !filters.sla_state}
+        onClick={() => update({ ...filters, page: 1, status: undefined, work_queue: undefined, sla_state: undefined, sort: 'handoff', order: 'asc' })}>待办交接</Button>
+      <Button type={filters.sort === 'deadline' && filters.order === 'asc' ? 'primary' : 'default'}
+        aria-pressed={filters.sort === 'deadline' && filters.order === 'asc'}
+        onClick={() => update({ ...filters, page: 1, sort: 'deadline', order: 'asc' })}>按剩余时限</Button>
       <Button type={filters.status === 'accepted' && !filters.work_queue && !filters.sla_state ? 'primary' : 'default'}
         aria-pressed={filters.status === 'accepted' && !filters.work_queue && !filters.sla_state}
-        onClick={() => update({ ...filters, page: 1, status: 'accepted', work_queue: undefined, sla_state: undefined })}>待派发（已受理）</Button>
+        onClick={() => update({ ...filters, page: 1, status: 'accepted', work_queue: undefined, sla_state: undefined, sort: 'created_at', order: 'desc' })}>待派发（已受理）</Button>
+      <Button type={filters.work_queue === 'awaiting_summary' ? 'primary' : 'default'}
+        aria-pressed={filters.work_queue === 'awaiting_summary'}
+        onClick={() => update({ ...filters, page: 1, status: undefined, work_queue: 'awaiting_summary', sla_state: undefined, sort: 'created_at', order: 'desc' })}>待汇总</Button>
       <Button type={filters.work_queue === 'awaiting_review' ? 'primary' : 'default'}
         aria-pressed={filters.work_queue === 'awaiting_review'}
-        onClick={() => update({ ...filters, page: 1, status: undefined, work_queue: 'awaiting_review', sla_state: undefined })}>待复核</Button>
+        onClick={() => update({ ...filters, page: 1, status: undefined, work_queue: 'awaiting_review', sla_state: undefined, sort: 'created_at', order: 'desc' })}>待复核</Button>
       <Button type={filters.work_queue === 'returned' ? 'primary' : 'default'}
         aria-pressed={filters.work_queue === 'returned'}
-        onClick={() => update({ ...filters, page: 1, status: undefined, work_queue: 'returned', sla_state: undefined })}>被退回</Button>
+        onClick={() => update({ ...filters, page: 1, status: undefined, work_queue: 'returned', sla_state: undefined, sort: 'created_at', order: 'desc' })}>被退回</Button>
+      <Button type={filters.work_queue === 'awaiting_citizen' ? 'primary' : 'default'}
+        aria-pressed={filters.work_queue === 'awaiting_citizen'}
+        onClick={() => update({ ...filters, page: 1, status: undefined, work_queue: 'awaiting_citizen', sla_state: undefined, sort: 'created_at', order: 'desc' })}>待补充</Button>
+      <Button type={filters.work_queue === 'dissatisfied_followup' ? 'primary' : 'default'}
+        aria-pressed={filters.work_queue === 'dissatisfied_followup'}
+        onClick={() => update({ ...filters, page: 1, status: undefined, work_queue: 'dissatisfied_followup', sla_state: undefined, sort: 'created_at', order: 'desc' })}>不满意待回访</Button>
       <Button type={filters.sla_state === 'due_soon' ? 'primary' : 'default'}
         aria-pressed={filters.sla_state === 'due_soon'}
         onClick={() => update({ ...filters, page: 1, status: undefined, work_queue: undefined, sla_state: 'due_soon' })}>即将超时</Button>
@@ -151,8 +166,11 @@ export function TicketsPage(){
       <Form.Item name="assigned_user_id" label="承办人（可选）">
         <Select allowClear disabled={!selectedDepartmentId} loading={departmentStaff.isLoading}
           placeholder={selectedDepartmentId?'不指定则由部门自行认领':'请先选择责任部门'}
-          options={departmentStaff.data?.filter(u=>u.is_active).map(u=>({value:u.id,label:u.display_name}))}/>
+          options={departmentStaff.data?.filter(u=>u.is_active).map(u=>({value:u.id,label:u.display_name===u.username?u.username:`${u.display_name}（${u.username}）`}))}/>
       </Form.Item>
+      {selectedDepartmentId && !departmentStaff.isLoading && (departmentStaff.data?.filter(u=>u.is_active).length ?? 0) === 0 && (
+        <Alert type="warning" showIcon style={{marginBottom:16}} title="这个部门还没有承办人，派发后只有管理员能代为汇总。" />
+      )}
       <Form.Item name="note" label="派发备注（可选）">
         <Input.TextArea rows={3} maxLength={2000} showCount placeholder="批量派发"/>
       </Form.Item>

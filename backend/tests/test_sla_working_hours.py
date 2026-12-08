@@ -40,13 +40,13 @@ def test_sql_uses_the_snapshot_for_each_deadline_and_keeps_continuous_fallback()
     tuesday = datetime.fromisoformat('2026-12-01T04:00:00+00:00')
     engine = create_engine('sqlite://')
     with engine.begin() as db:
-        db.execute(text('CREATE TABLE tickets (id INTEGER, ticket_id TEXT, handling_round INTEGER, status TEXT, accept_due_at DATETIME, resolve_due_at DATETIME, sla_paused_at DATETIME, resolved_at DATETIME, closed_at DATETIME)'))
+        db.execute(text('CREATE TABLE tickets (id INTEGER, ticket_id TEXT, handling_round INTEGER, status TEXT, accept_due_at DATETIME, resolve_due_at DATETIME, sla_paused_at DATETIME, resolved_at DATETIME, closed_at DATETIME, created_at DATETIME, accepted_at DATETIME)'))
         db.execute(text('CREATE TABLE ticket_rounds (ticket_id TEXT, number INTEGER, accept_calendar_id INTEGER, calendar_id INTEGER)'))
         for ident, status, deadline, accept_cal, resolve_cal in [
             (1, 'pending', monday, 1, None), (2, 'processing', tuesday, None, 2),
             (3, 'processing', monday, None, None), (4, 'processing', friday + timedelta(hours=2), None, None),
         ]:
-            db.execute(text('INSERT INTO tickets VALUES (:id,:key,1,:status,:accept,:resolve,NULL,NULL,NULL)'),
+            db.execute(text('INSERT INTO tickets VALUES (:id,:key,1,:status,:accept,:resolve,NULL,NULL,NULL,NULL,NULL)'),
                        dict(id=ident, key=str(ident), status=status, accept=deadline if status == 'pending' else None,
                             resolve=deadline if status != 'pending' else None))
             db.execute(text('INSERT INTO ticket_rounds VALUES (:key,1,:accept,:resolve)'),

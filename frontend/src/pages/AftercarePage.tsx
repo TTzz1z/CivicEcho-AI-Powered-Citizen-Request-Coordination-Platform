@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Alert, App, Button, Empty, Form, Input, Modal, Pagination, Radio, Segmented, Select, Space, Spin, Timeline } from 'antd'
 import {
   ArrowRightOutlined,
@@ -15,7 +15,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { aftercareKeys, createAppeal, getAftercareSummary, listAppeals, listFollowUps, recordPhoneFollowUp, reviewAppeal } from '../api/aftercare'
 import { ApiError } from '../api/client'
-import { ticketKeys } from '../api/tickets'
+import { listTickets, ticketKeys } from '../api/tickets'
 import { useAuth } from '../auth/AuthContext'
 import type { Appeal, FollowUpTask } from '../types'
 import { PageHeader } from '../components/PageHeader'
@@ -112,11 +112,25 @@ export function AftercarePage() {
   const [taskPage, setTaskPage] = useState(1)
   const [pendingOnly, setPendingOnly] = useState(false)
   const [selectedAppealId, setSelectedAppealId] = useState<string | null>(null)
+  const [params] = useSearchParams()
   const [appealForm] = Form.useForm()
   const [reviewForm] = Form.useForm()
   const [callForm] = Form.useForm()
 
+  useEffect(() => {
+    const ticket = params.get('ticket')?.trim().toUpperCase()
+    if (user?.role === 'citizen' && ticket && /^QT\d{16}$/.test(ticket)) {
+      setAppealOpen(true)
+      appealForm.setFieldsValue({ ticket_id: ticket })
+    }
+  }, [params, user?.role, appealForm])
+
   const canCall = user?.role === 'agent' || user?.role === 'admin'
+  const dissatisfied = useQuery({
+    queryKey: ['tickets', 'dissatisfied-followup', user?.id],
+    queryFn: () => listTickets({ work_queue: 'dissatisfied_followup', page: 1, page_size: 20 }),
+    enabled: canCall,
+  })
   const canReview = user?.role === 'admin'
   const prefix = roleRoutePrefix(user?.role)
 
@@ -320,6 +334,31 @@ export function AftercarePage() {
         <InfoCircleOutlined aria-hidden="true" />
         <span>2 次/工单 · 办结后 15 天申诉期限 · 48 小时自动回访 · 同工单限 1 个处理中申诉</span>
       </div>
+
+      {canCall && (
+        <section className="aftercare-section" aria-labelledby="dissatisfied-heading">
+          <div className="aftercare-section-head">
+            <div>
+              <h2 id="dissatisfied-heading" className="aftercare-section-title">不满意待回访</h2>
+              <p className="aftercare-section-desc">最新评价是不满意、且没有待审申诉。申诉驳回后仍留在这里，直到记下电话回访。</p>
+            </div>
+            <Link to={`${user?.role === 'admin' ? '/admin' : '/agent'}/tickets?work_queue=dissatisfied_followup`}>在工单台查看</Link>
+          </div>
+          {dissatisfied.isError ? <ErrorState error={dissatisfied.error} retry={() => { void dissatisfied.refetch() }} />
+            : dissatisfied.isLoading ? <div className="surface aftercare-loading"><Spin /></div>
+            : dissatisfied.data?.items.length ? (
+              <div className="follow-up-grid">
+                {dissatisfied.data.items.map(ticket => (
+                  <article key={ticket.ticket_id} className="surface follow-up-card">
+                    <Link to={`${user?.role === 'admin' ? '/admin' : '/agent'}/tickets/${ticket.ticket_id}`}>{ticket.ticket_id}</Link>
+                    <p>{ticket.description}</p>
+                    <p>{ticket.appeal_count > 0 ? '申诉已有结论，仍待回访' : '尚未申诉，请先电话回访'}</p>
+                  </article>
+                ))}
+              </div>
+            ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前没有不满意待回访的工单" />}
+        </section>
+      )}
 
       {canCall && (
         <section className="aftercare-section" aria-labelledby="follow-up-heading">

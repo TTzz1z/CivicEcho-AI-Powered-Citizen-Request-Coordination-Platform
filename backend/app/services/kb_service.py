@@ -1248,6 +1248,15 @@ class KnowledgeBaseService:
                 continue
             terms = set(_tokenize_zh(f"{doc.title} {doc.keywords or ''} {chunk.content}"))
             coverage = len(query_terms & terms) / max(1, len(query_terms))
+            # A long question dilutes coverage even when the chunk matches the
+            # topic. Also accept overlap with the same domain synonyms used
+            # for keyword recall, so chat and the policy page stay consistent.
+            domain_terms: set[str] = set()
+            for keyword, synonyms in _QUERY_SYNONYMS.items():
+                if keyword in (effective_query or ""):
+                    domain_terms.update(_tokenize_zh(" ".join(synonyms)))
+            if domain_terms:
+                coverage = max(coverage, len(domain_terms & terms) / len(domain_terms))
             if (coverage < self.settings.kb_rag_min_lexical_coverage
                     and similarities.get(chunk_id, 0) < self.settings.kb_rag_min_vector_similarity):
                 continue
@@ -2066,6 +2075,25 @@ class KnowledgeBaseService:
                         comment: Optional[str] = None, route: str = "rag_query"):
         if feedback_type not in {"helpful", "inaccurate", "outdated", "no_answer"}:
             raise BusinessError("INVALID_FEEDBACK_TYPE", "反馈类型无效", 422)
+        user_id = principal.user_id if principal.kind == "user" else None
+        recent_after = datetime.now(timezone.utc) - timedelta(minutes=30)
+        existing = None
+        if user_id is not None:
+            existing = self.db.scalar(select(KbFeedbackModel).where(
+                KbFeedbackModel.user_id == user_id,
+                KbFeedbackModel.query_text == query_text,
+                KbFeedbackModel.route == route,
+                KbFeedbackModel.created_at >= recent_after,
+            ).order_by(KbFeedbackModel.created_at.desc(), KbFeedbackModel.id.desc()))
+        if existing is not None:
+            existing.feedback_type = feedback_type
+            existing.answer_text = answer_text
+            existing.comment = comment
+            existing.document_ids = ",".join(str(d) for d in document_ids) if document_ids else None
+            if feedback_type == "no_answer":
+                self._record_no_answer(query_text, principal, route=route, retrieved_doc_ids=document_ids)
+            self.db.commit()
+            return existing
         fb = KbFeedbackModel(
             user_id=principal.user_id if principal.kind == "user" else None,
             query_text=query_text,
@@ -2436,10 +2464,8 @@ class KnowledgeBaseService:
         if llm.available:
             safe_description = redact_for_llm(description)
             safe_location = redact_for_llm(location)
-            facts_ok = any(
-                bool((getattr(ticket, field_name, None) or "").strip())
-                for field_name in ("resolution_summary", "resolution_measures", "resolution_outcome", "public_reply")
-            )
+            from .ai_service import AiService
+            facts_ok = AiService._handling_facts_sufficient(ticket)
             prompt = f"""你是政务工单办理辅助助手。请根据工单信息和检索到的参考资料，为工作人员提供结构化办理建议。
 
 要求：
@@ -2519,6 +2545,9 @@ class KnowledgeBaseService:
                             ),
                         )
                     advice = dict(advice_check.data)
+                    advice["facts_sufficient"] = facts_ok
+                    if not facts_ok:
+                        advice["reply_draft"] = ""
                     if not advice.get("summary"):
                         advice["summary"] = description[:100] if description else ""
                     if not advice.get("suggested_category"):

@@ -367,7 +367,7 @@ def test_batch_assign_partial_outcomes_isolation_and_work_order_creation():
     assert failed_by_id == {
         t_valid: "DUPLICATE_TICKET_ID",
         t_conflict: "VERSION_CONFLICT",
-        t_pending: "INVALID_STATUS_TRANSITION",
+        t_pending: "VERSION_REQUIRED",
         t_missing: "TICKET_NOT_FOUND",
     }
 

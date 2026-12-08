@@ -1,5 +1,5 @@
 import { aftercareKeys } from '../api/aftercare'
-import { Alert, App, Button, Card, Collapse, Descriptions, Divider, Form, Input, Modal, Radio, Select, Space, Switch, Typography } from 'antd'
+import { Alert, App, Button, Card, Collapse, Descriptions, Divider, Dropdown, Form, Input, Modal, Radio, Select, Space, Switch, Typography } from 'antd'
 import { BellOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, EditOutlined, PrinterOutlined, SendOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
@@ -11,7 +11,7 @@ import {
   acceptTicket, assignTicket, closeTicket, getTicket, pauseTicketSla, rejectTicket, remindTicket,
   requestTicketSupplement, resumeTicketSla, submitTicketFeedback, submitTicketSupplement, ticketAction, ticketKeys, updateContact,
 } from '../api/tickets'
-import { listCategories, listDepartments, listUsers } from '../api/admin'
+import { listCategories, listDepartmentStaff, listDepartments } from '../api/admin'
 import { ApiError } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { ErrorState } from '../components/ErrorState'
@@ -86,7 +86,7 @@ export function ticketSourceLabel(source?:string|null):string {
 export function allowedActions(role:string|undefined,status:string):Action[] {
   // Admin handles exceptions (close/force paths); normal resolve stays with agent/department flow.
   if(role==='admin') return status==='pending'?['accept','reject','remind']:status==='accepted'?['assign','pause_sla','remind']:status==='assigned'?['process','pause_sla','remind']:status==='processing'?['pause_sla','remind']:status==='resolved'?['close']:[]
-  if(role==='agent') return status==='pending'?['accept','reject','contact','remind']:status==='accepted'?['assign','contact','remind']:[]
+  if(role==='agent') return status==='pending'?['accept','reject','contact','remind']:status==='accepted'?['assign','contact','remind']:(status==='assigned'||status==='processing')?['remind']:[]
   // Department staff submit results via WorkOrderPanel; they do not self-resolve the parent ticket.
   if(role==='department_staff') return status==='assigned'?['process','pause_sla','remind']:status==='processing'?['note','pause_sla','remind']:[]
   if(role==='citizen') return ['pending','accepted','assigned','processing'].includes(status)?(['pending','accepted'].includes(status)?['contact','remind']:['remind']):status==='resolved'?['feedback']:[]
@@ -96,12 +96,15 @@ export function allowedActions(role:string|undefined,status:string):Action[] {
 export function TicketDetailPage(){
   const {ticketId=''}=useParams(); const {user}=useAuth(); const {message}=App.useApp(); const nav=useNavigate(); const qc=useQueryClient()
   const location = useLocation()
-  const [active,setActive]=useState<Action|null>(null); const [form]=Form.useForm<ActionFormValues>()
+  const [active,setActive]=useState<Action|null>(null)
+  const [feedbackFollowUp,setFeedbackFollowUp]=useState(false)
+  const [form]=Form.useForm<ActionFormValues>()
   const query=useQuery({queryKey:ticketKeys.detail(ticketId),queryFn:()=>getTicket(ticketId)})
   const attachments=useQuery({queryKey:attachmentKeys.ticket(ticketId),queryFn:()=>listAttachments(ticketId),enabled:Boolean(ticketId)})
   const departments=useQuery({queryKey:['departments'],queryFn:listDepartments,enabled:active==='assign'})
   const categories=useQuery({queryKey:['categories'],queryFn:listCategories})
-  const users=useQuery({queryKey:['users','assignable'],queryFn:listUsers,enabled:active==='assign'&&user?.role==='admin'})
+  const assignDepartmentId = Form.useWatch('department_id', form)
+  const assignStaff=useQuery({queryKey:['department-staff', assignDepartmentId], queryFn:()=>listDepartmentStaff(assignDepartmentId!), enabled:active==='assign' && typeof assignDepartmentId==='number' && assignDepartmentId>0})
   const mutation=useMutation({
     mutationFn:async(v:ActionFormValues)=>{
       const t=query.data!; const remark=v.remark||''
@@ -118,7 +121,12 @@ export function TicketDetailPage(){
       if(active==='submit_supplement') return submitTicketSupplement(t.ticket_id,{version:t.version,remark,supplement_content:v.supplement_content!})
       return ticketAction(t.ticket_id,active as 'process'|'note',t.version,remark)
     },
-    onSuccess:()=>{message.success('操作已完成，工单数据已刷新');setActive(null);form.resetFields();void qc.invalidateQueries({queryKey:ticketKeys.all});void qc.invalidateQueries({queryKey:ticketKeys.detail(ticketId)});void qc.invalidateQueries({queryKey:aftercareKeys.all})},
+    onSuccess:(_data, values)=>{
+      if(active==='feedback' && values.rating==='dissatisfied') setFeedbackFollowUp(true)
+      else if(active==='feedback') setFeedbackFollowUp(false)
+      message.success(values.rating==='dissatisfied'?'不满意已记录。坐席会回访；若要求重办，请提交申诉。':values.rating?'评价已记录，工单将进入办结。':'操作已完成，工单数据已刷新')
+      setActive(null);form.resetFields();void qc.invalidateQueries({queryKey:ticketKeys.all});void qc.invalidateQueries({queryKey:ticketKeys.detail(ticketId)});void qc.invalidateQueries({queryKey:aftercareKeys.all})
+    },
     onError:e=>{if(e instanceof ApiError&&e.status===409){message.warning('数据已被他人更新，已为你加载最新工单');void qc.invalidateQueries({queryKey:ticketKeys.detail(ticketId)})}else message.error(e instanceof Error?e.message:'操作失败')},
   })
   if(query.isLoading)return <WorkspaceLoading label="正在加载工单详情" />
@@ -128,19 +136,33 @@ export function TicketDetailPage(){
   const isMultiDepartment=t.work_orders.length>1||t.work_orders.some(order=>order.task_type!=='primary')
   if(isMultiDepartment&&['department_staff','admin'].includes(user?.role||''))actions=actions.filter(a=>!['process','note'].includes(a))
   if(['agent','admin'].includes(user?.role||'')&&['pending','accepted'].includes(t.status)&&t.collaboration_status!=='awaiting_citizen')actions.push('request_supplement')
-  if(user?.role==='citizen'&&t.collaboration_status==='awaiting_citizen')actions=['submit_supplement',...actions.filter(a=>a!=='contact')]
+  if(user?.role==='citizen'&&t.collaboration_status==='awaiting_citizen')actions=['submit_supplement']
   const openAction=(action:Action)=>{form.resetFields();if(action==='reject')form.setFieldsValue({needs_supplement:false});if(action==='accept')form.setFieldsValue({priority:'normal'});if(action==='assign'){const category=categories.data?.find(c=>c.id===t.category_id);form.setFieldsValue({department_id:category?.default_department_id||undefined})}setActive(action)}
   const ticketListPath = user?.role === 'department_staff' ? '/department/tickets' : `/${user?.role ?? 'citizen'}/tickets`
   const listSearch = location.state?.ticketListSearch
   const returnPath = typeof listSearch === 'string' && listSearch.startsWith('?') ? ticketListPath + listSearch : ticketListPath
   const latestHistory=[...t.history].sort((a,b)=>dayjs(b.created_at).valueOf()-dayjs(a.created_at).valueOf())[0]
-  const slaMessage=({overdue:'已超时',due_soon:'即将超时',paused:'计时已暂停',on_track:'时限正常',completed_late:'超时办结',not_applicable:'不适用'} as Record<string,string>)[t.sla_state]
-  const slaDetail=t.sla_state==='not_applicable'?'不予受理的工单不纳入办理时限统计':t.sla_paused_at?`暂停原因：${t.sla_pause_reason}`:t.remaining_seconds!=null?`${t.remaining_seconds<0?'超出':'剩余'} ${Math.floor(Math.abs(t.remaining_seconds)/3600)} 小时 ${Math.floor(Math.abs(t.remaining_seconds)%3600/60)} 分钟`:'暂无截止时间'
+  const slaMessage=({overdue:'已超时',due_soon:'即将超时',paused:'计时已暂停',on_track:'时限正常',completed_on_time:'按时办结',completed_late:'超时办结',not_applicable:'不适用'} as Record<string,string>)[t.sla_state]
+  const slaDetail=t.sla_state==='completed_on_time'?'结果已在办理时限内形成':t.sla_state==='not_applicable'?'不予受理的工单不纳入办理时限统计':t.sla_paused_at?`暂停原因：${t.sla_pause_reason}`:t.remaining_seconds!=null?`${t.remaining_seconds<0?'超出':'剩余'} ${Math.floor(Math.abs(t.remaining_seconds)/3600)} 小时 ${Math.floor(Math.abs(t.remaining_seconds)%3600/60)} 分钟`:'暂无截止时间'
   const slaBudget = t.sla_budget_seconds ?? 0
   const remaining = t.remaining_seconds
   const publicAttachments=(attachments.data?.items??[]).filter(item=>item.visibility==='public')
   const attachmentTypeNames:Record<string,string>={citizen_material:'市民补充材料',site_photo:'现场照片',official_document:'办理文书',processing_proof:'处理证明',other:'其他材料'}
   const scanStatusNames:Record<string,string>={clean:'安全扫描通过',skipped:'未扫描'}
+  const needsReview = ['agent','admin'].includes(user?.role||'') && t.status==='processing' && t.collaboration_status==='awaiting_review'
+  const canAppeal = user?.role==='citizen' && (t.status==='resolved' || t.status==='closed')
+  const quietActions = new Set<Action>(['remind','pause_sla','resume_sla','note','contact'])
+  const promoteRemind = user?.role==='agent' && t.collaboration_status==='awaiting_summary'
+  const primaryActions = promoteRemind ? actions.filter(action=>action==='remind') : actions.filter(action=>!quietActions.has(action))
+  const moreActions = promoteRemind ? actions.filter(action=>action!=='remind') : actions.filter(action=>quietActions.has(action))
+  const canGoSummarize = t.collaboration_status==='awaiting_summary' && (user?.role==='admin' || (user?.role==='department_staff' && t.assigned_department_id===user.department_id))
+  const nextSentence = t.collaboration_status==='awaiting_summary'
+    ? (canGoSummarize ? '下一步：请汇总最终答复' : `下一步：由${t.department_name||'主办部门'}汇总最终答复`)
+    : t.collaboration_status==='awaiting_review' ? '下一步：请坐席审核办结'
+    : t.collaboration_status==='awaiting_dispatch' ? '下一步：请坐席重新派发'
+    : t.collaboration_status==='awaiting_citizen' ? '下一步：请市民补充材料'
+    : t.collaboration_status==='disputed' ? '下一步：请管理员协调归属'
+    : null
   const isCitizen = user?.role === 'citizen'
   const showReceipt = isCitizen && ['resolved', 'closed'].includes(t.status)
   const latestFocusSummary = (showReceipt ? t.public_reply || t.resolution_summary : t.resolution_summary || t.public_reply)
@@ -161,6 +183,7 @@ export function TicketDetailPage(){
       {user?.role === 'department_staff' && ['assigned', 'processing'].includes(t.status) && t.assigned_department_id === user.department_id && <Link className="print-hide" to={`/department/intelligence?ticket=${encodeURIComponent(t.ticket_id)}`}>打开 AI 办件辅助</Link>}
       <Button className="print-hide" icon={<PrinterOutlined />} onClick={() => window.print()}>打印工单</Button>
       <TicketStatusTag status={t.status} label={t.status_label}/></Space>}/>
+    {feedbackFollowUp&&<Alert showIcon type="warning" style={{marginBottom:20}} title="不满意已记录" description="坐席会电话回访。如果要求重新办理，请提交申诉，每张工单最多两次，不会自动退回部门。" action={<Link to={`/citizen/aftercare?ticket=${encodeURIComponent(t.ticket_id)}`}>提交申诉</Link>}/>}
     {t.collaboration_status==='awaiting_citizen'&&<Alert showIcon type="warning" title="工单正在等待市民补充材料" description={t.supplement_reason} style={{marginBottom:20}}/>}
 
     <Card className="surface detail-card handling-focus-card ce-detail-focus" data-testid="ticket-focus-bar">
@@ -174,8 +197,13 @@ export function TicketDetailPage(){
           <div className="ce-detail-focus-text">{latestFocusSummary}</div>
           {showReceipt && <p className="receipt-signature">{[t.department_name, t.resolved_at && dayjs(t.resolved_at).format('YYYY-MM-DD HH:mm')].filter(Boolean).join(' · ')}</p>}
         </div>
-        {actions.length>0&&<div className="ce-detail-focus-actions action-bar print-hide">
-          {actions.map(a=><Button key={a} type={['accept','assign','process','close','feedback'].includes(a)?'primary':'default'} danger={a==='reject'} icon={a==='assign'?<SendOutlined/>:a==='contact'?<EditOutlined/>:a==='reject'?<CloseOutlined/>:a==='remind'?<BellOutlined/>:['pause_sla','resume_sla'].includes(a)?<ClockCircleOutlined/>:<CheckOutlined/>} onClick={()=>openAction(a)}>{labels[a]}</Button>)}
+        {(actions.length>0||needsReview||canAppeal||canGoSummarize)&&<div className="ce-detail-focus-actions action-bar print-hide">
+          {nextSentence&&<span className="ce-detail-next">{nextSentence}</span>}
+          {canGoSummarize&&<Button type="primary" onClick={()=>document.getElementById('department-work-orders')?.scrollIntoView({behavior:'smooth'})}>去汇总</Button>}
+          {needsReview&&<Button type="primary" onClick={()=>document.getElementById('review-resolve-action')?.click()}>审核办结</Button>}
+          {primaryActions.map(a=><Button key={a} type={['accept','assign','process','close','feedback','remind'].includes(a)?'primary':'default'} danger={a==='reject'} icon={a==='assign'?<SendOutlined/>:a==='contact'?<EditOutlined/>:a==='reject'?<CloseOutlined/>:a==='remind'?<BellOutlined/>:['pause_sla','resume_sla'].includes(a)?<ClockCircleOutlined/>:<CheckOutlined/>} onClick={()=>openAction(a)}>{labels[a]}</Button>)}
+          {moreActions.length>0&&<Dropdown menu={{items:moreActions.map(a=>({key:a,label:labels[a],danger:a==='reject',onClick:()=>openAction(a)}))}}><Button>更多办理</Button></Dropdown>}
+          {canAppeal&&<Link to={`/citizen/aftercare?ticket=${encodeURIComponent(t.ticket_id)}`}>提交申诉</Link>}
         </div>}
       </div>
     </Card>
@@ -184,7 +212,7 @@ export function TicketDetailPage(){
     <div className="detail-grid"><div>
       <Card title="诉求内容" className="surface detail-card"><div className="description-block">{t.description}</div><Divider/><Descriptions column={{xs:1,sm:2}} items={[
         {key:'type',label:'诉求类型',children:t.request_type},{key:'category',label:'三级分类',children:t.category_path||'待坐席确认'},
-        {key:'priority',label:'确认优先级',children:({normal:'普通',expedited:'加急',urgent:'紧急',major:'重大事件'} as Record<string,string>)[t.priority]||t.priority},{key:'requested',label:'市民紧急程度参考',children:t.requested_priority||'未提出'},
+        {key:'priority',label:'确认优先级',children:({normal:'普通',expedited:'加急',urgent:'紧急',major:'重大事件'} as Record<string,string>)[t.priority]||t.priority},{key:'requested',label:'市民紧急程度参考',children:({normal:'普通',expedited:'加急',urgent:'紧急',major:'重大事件'} as Record<string,string>)[t.requested_priority||'']||t.requested_priority||'未提出'},
         {key:'location',label:'地点',children:t.location},{key:'time',label:'发生时间',children:t.occurred_at_text||'未提供'},
         {key:'target',label:'涉及对象',children:t.target||'未提供'},{key:'contact',label:'联系方式',children:t.contact||'未提供'},
         {key:'creator',label:'创建人',children:t.creator_name||'会话用户'},{key:'source',label:'来源',children:ticketSourceLabel(t.source)},
@@ -214,6 +242,7 @@ export function TicketDetailPage(){
       <Collapse
         className="surface detail-card print-hide"
         style={{marginTop:20,background:'#fff'}}
+        defaultActiveKey={t.collaboration_status==='awaiting_citizen' ? ['attachments'] : undefined}
         items={[
           ...(!isCitizen ? [{
             key:'audit',
@@ -238,7 +267,7 @@ export function TicketDetailPage(){
       <Descriptions style={{marginTop:16}} column={1} items={[
       {key:'accept_due',label:'应受理时间',children:t.accept_due_at?dayjs(t.accept_due_at).format('YYYY-MM-DD HH:mm'):'—'},{key:'resolve_due',label:'应办结时间',children:t.resolve_due_at?dayjs(t.resolve_due_at).format('YYYY-MM-DD HH:mm'):'—'},{key:'actual_accept',label:'实际受理时间',children:t.accepted_at?dayjs(t.accepted_at).format('YYYY-MM-DD HH:mm'):'—'},{key:'actual_close',label:'实际办结时间',children:t.closed_at?dayjs(t.closed_at).format('YYYY-MM-DD HH:mm'):'—'},{key:'paused',label:'累计暂停',children:`${Math.floor(t.total_paused_seconds/60)} 分钟`},{key:'reminders',label:'催办次数',children:`${t.reminder_count} 次`},
     ]}/></Card><Card title="办理信息" className="surface detail-card" style={{marginTop:20}}><Descriptions column={1} items={[
-      {key:'status',label:'当前状态',children:<TicketStatusTag status={t.status} label={t.status_label}/>},{key:'department',label:'责任部门',children:t.department_name||'待派发'},
+      {key:'status',label:'当前状态',children:<TicketStatusTag status={t.status} label={t.status_label}/>},{key:'department',label:'责任部门',children:t.department_name||((t.status==='pending'||t.status==='accepted')?'待派发':'未分派')},
       {key:'assignee',label:'承办人',children:t.assignee_name||'未指定'},{key:'created',label:'创建时间',children:dayjs(t.created_at).format('YYYY-MM-DD HH:mm')},
       {key:'resolved',label:'解决时间',children:t.resolved_at?dayjs(t.resolved_at).format('YYYY-MM-DD HH:mm'):'—'},
       {key:'closed',label:'办结方式',children:closureTypeLabel(t.closure_type)},
@@ -283,16 +312,16 @@ export function TicketDetailPage(){
     <Modal title={active?labels[active]:''} open={!!active} onCancel={()=>setActive(null)} onOk={()=>form.submit()} confirmLoading={mutation.isPending} okText="确认提交" cancelText="取消" destroyOnHidden>
       <Form form={form} layout="vertical" onFinish={v=>mutation.mutate(v)}>
         {active==='accept'&&<><Alert type="info" showIcon message="市民填写的紧急程度仅作参考；分类和最终优先级由坐席确认，并据此生成 SLA。" style={{marginBottom:16}}/><Form.Item name="category_id" label="末级诉求分类" rules={[{required:true,message:'请选择末级诉求分类'}]}><Select showSearch optionFilterProp="label" options={categories.data?.filter(c=>c.is_active&&!categories.data?.some(child=>child.parent_id===c.id&&child.is_active)).map(c=>({value:c.id,label:`${c.name} · ${c.code}`}))}/></Form.Item><Form.Item name="priority" label="确认优先级" rules={[{required:true}]}><Select options={[{value:'normal',label:'普通'},{value:'expedited',label:'加急'},{value:'urgent',label:'紧急'},{value:'major',label:'重大事件'}]}/></Form.Item></>}
-        {active==='assign'&&<><Form.Item name="department_id" label="责任部门" rules={[{required:true,message:'请选择责任部门'}]}><Select options={departments.data?.filter(d=>d.is_active).map(d=>({value:d.id,label:d.name}))}/></Form.Item><Form.Item name="assigned_user_id" label="承办人（可选）"><Select allowClear options={users.data?.filter(u=>u.role==='department_staff'&&u.is_active).map(u=>({value:u.id,label:u.display_name}))}/></Form.Item></>}
+        {active==='assign'&&<><Form.Item name="department_id" label="责任部门" rules={[{required:true,message:'请选择责任部门'}]}><Select options={departments.data?.filter(d=>d.is_active).map(d=>({value:d.id,label:d.name}))} onChange={()=>form.setFieldValue('assigned_user_id', undefined)}/></Form.Item><Form.Item name="assigned_user_id" label="承办人（可选）"><Select allowClear disabled={!assignDepartmentId} loading={assignStaff.isLoading} placeholder={assignDepartmentId?'不指定则由部门自行认领':'请先选择责任部门'} options={assignStaff.data?.filter(u=>u.is_active).map(u=>({value:u.id,label:u.display_name===u.username?u.username:`${u.display_name}（${u.username}）`}))}/></Form.Item>{assignDepartmentId && !assignStaff.isLoading && (assignStaff.data?.filter(u=>u.is_active).length??0)===0 && <Alert type="warning" showIcon style={{marginBottom:16}} title="这个部门还没有承办人，派发后只有管理员能代为汇总。" />}</>}
         {active==='contact'&&<Form.Item name="contact" label="新联系方式"><Input placeholder="手机号或其他有效联系方式"/></Form.Item>}
         {active==='reject'&&<><Form.Item name="reason_code" label="不予受理标准原因" rules={[{required:true,message:'请选择标准原因'}]}><Select options={Object.entries(reasonLabels).map(([value,label])=>({value,label}))}/></Form.Item><Form.Item name="rejection_detail" label="对市民的详细说明" rules={[{required:true,message:'请填写详细说明'},{min:2}]}><Input.TextArea rows={4} maxLength={2000} showCount/></Form.Item><Form.Item name="suggested_channel" label="建议办理渠道（可选）"><Input maxLength={500} showCount/></Form.Item><Form.Item name="needs_supplement" label="需要市民补充材料" valuePropName="checked"><Switch/></Form.Item></>}
         {active==='close'&&<><Alert type="warning" showIcon message="市民尚未确认。管理员代办结必须说明依据，原因将对市民公开。" style={{marginBottom:16}}/><Form.Item name="override_reason" label="代办结原因" rules={[{required:true,message:'请填写管理员代办结原因'},{min:2}]}><Input.TextArea rows={4} maxLength={2000} showCount/></Form.Item></>}
-        {active==='feedback'&&<><Alert type="info" showIcon message="满意或基本满意将直接办结；不满意将记录意见，如需重新办理请提交申诉。" style={{marginBottom:16}}/><Form.Item name="rating" label="满意度" rules={[{required:true,message:'请选择满意度'}]}><Radio.Group options={Object.entries(ratingLabels).map(([value,label])=>({value,label}))}/></Form.Item><Form.Item noStyle dependencies={['rating']}>{({getFieldValue})=><Form.Item name="comment" label={getFieldValue('rating')==='dissatisfied'?'不满意原因':'评价内容（可选）'} rules={getFieldValue('rating')==='dissatisfied'?[{required:true,message:'请说明不满意的原因'},{min:2}]:[]}><Input.TextArea rows={4} maxLength={2000} showCount/></Form.Item>}</Form.Item></>}
+        {active==='feedback'&&<><Alert type="info" showIcon message="满意或基本满意将直接办结。不满意只记录意见并安排回访；要求重办请另行申诉，每张工单最多两次。" style={{marginBottom:16}}/><Form.Item name="rating" label="满意度" rules={[{required:true,message:'请选择满意度'}]}><Radio.Group options={Object.entries(ratingLabels).map(([value,label])=>({value,label}))}/></Form.Item><Form.Item noStyle dependencies={['rating']}>{({getFieldValue})=><Form.Item name="comment" label={getFieldValue('rating')==='dissatisfied'?'不满意原因':'评价内容（可选）'} rules={getFieldValue('rating')==='dissatisfied'?[{required:true,message:'请说明不满意的原因'},{min:2}]:[]}><Input.TextArea rows={4} maxLength={2000} showCount/></Form.Item>}</Form.Item></>}
         {active==='pause_sla'&&<><Alert type="warning" showIcon message="暂停期间截止时间会冻结；恢复时会按实际暂停时长顺延。" style={{marginBottom:16}}/><Form.Item name="reason" label="暂停原因" rules={[{required:true,message:'请填写暂停原因'},{min:2}]}><Input.TextArea rows={3} maxLength={500} showCount/></Form.Item></>}
         {active==='resume_sla'&&<Alert type="info" showIcon message="恢复后系统会自动顺延应受理/应办结时间。" style={{marginBottom:16}}/>}
         {active==='remind'&&<Alert type="info" showIcon message="本次催办将计入次数并写入公开办理记录和审计日志。" style={{marginBottom:16}}/>}
         {active==='request_supplement'&&<><Alert type="warning" showIcon message="市民可在此工单上传附件并填写补充说明；提交后回到坐席继续受理。" style={{marginBottom:16}}/><Form.Item name="supplement_reason" label="需要补充的材料或信息" rules={[{required:true,message:'请说明需要补充的内容'},{min:2}]}><Input.TextArea rows={4} maxLength={2000} showCount/></Form.Item></>}
-        {active==='submit_supplement'&&<><Alert type="info" showIcon message="如需上传文件，请先在页面的“附件材料”区域完成上传，再提交此说明。" style={{marginBottom:16}}/><Form.Item name="supplement_content" label="补充说明" rules={[{required:true,message:'请填写补充说明'},{min:2}]}><Input.TextArea rows={4} maxLength={5000} showCount/></Form.Item></>}
+        {active==='submit_supplement'&&<><Alert type="info" showIcon message="照片和文件可以直接在下方上传，然后再填写补充说明。" style={{marginBottom:16}}/><div style={{marginBottom:16}}><AttachmentPanel ticketId={t.ticket_id} status={t.status} user={user}/></div><Form.Item name="supplement_content" label="补充说明" rules={[{required:true,message:'请填写补充说明'},{min:2}]}><Input.TextArea rows={4} maxLength={5000} showCount/></Form.Item></>}
         {active!=='feedback'&&<Form.Item name="remark" label="操作备注" rules={[{required:true,message:'请填写操作备注'},{min:2,message:'备注至少 2 个字符'}]}><Input.TextArea rows={4} maxLength={2000} showCount placeholder="说明本次操作原因或内部处理意见"/></Form.Item>}
       </Form>
     </Modal>

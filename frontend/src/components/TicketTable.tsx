@@ -7,6 +7,13 @@ import { shouldIgnoreRowClick } from '../utils/tableRowClick'
 import { SlaStatus } from './SlaStatus'
 import { TicketStatusTag } from './TicketStatusTag'
 const priority:Record<string,{label:string;color:string}>={normal:{label:'普通',color:'#52525b'},expedited:{label:'加急',color:'#b45309'},urgent:{label:'紧急',color:'#be123c'},major:{label:'重大事件',color:'#9f1239'}}
+const attentionLabel: Record<string, string> = {
+  awaiting_citizen: '待补充材料',
+  awaiting_dispatch: '待重新派发',
+  awaiting_summary: '待主办汇总',
+  awaiting_review: '待坐席复核',
+  disputed: '归属争议',
+}
 export function TicketTable({ items, total, loading, filters, onChange, basePath, selectable = false, selectedRowKeys, onSelectionChange }: {
   items?: Ticket[]
   total?: number
@@ -29,14 +36,19 @@ export function TicketTable({ items, total, loading, filters, onChange, basePath
     </> },
     { title: '分类', dataIndex: 'category_name', width: 108, render: (value) => <span className="ticket-cell-nowrap" title={value || '待确认'}>{value || '待确认'}</span> },
     { title: '诉求摘要', dataIndex: 'description', render: (value) => <div className="ticket-summary" title={value}>{value}</div> },
-    { title: '状态', dataIndex: 'status', width: compact ? 92 : 110, render: (value, row) => <div className="ticket-compact-state">
+    { title: '状态', dataIndex: 'status', width: compact ? 92 : 128, render: (value, row) => <div className="ticket-compact-state">
       <TicketStatusTag status={value} label={row.status_label} />
+      {attentionLabel[row.collaboration_status] && <div className="ticket-attention">{attentionLabel[row.collaboration_status]}</div>}
+      {row.reviewer_returned && row.collaboration_status !== 'awaiting_dispatch' && <div className="ticket-attention">已退回部门</div>}
       {compact && <SlaStatus state={row.sla_state} remainingSeconds={row.remaining_seconds} />}
     </div> },
     { title: '优先级', dataIndex: 'priority', width: 92, sorter: true, render: (value) => <Typography.Text className="ticket-cell-nowrap" style={{ color: priority[value]?.color, fontWeight: 600 }}>{priority[value]?.label || value}</Typography.Text> },
     { title: 'SLA', dataIndex: 'sla_state', width: 146, render: (value, row) => <SlaStatus state={value} remainingSeconds={row.remaining_seconds} /> },
     { title: '催办', dataIndex: 'reminder_count', width: 64, render: (value) => <span className="ticket-cell-nowrap">{value ? `${value} 次` : '—'}</span> },
-    { title: '责任部门', dataIndex: 'department_name', width: 104, render: (value) => <span className="ticket-cell-nowrap" title={value || '待派发'}>{value || '待派发'}</span> },
+    { title: '责任部门', dataIndex: 'department_name', width: 120, render: (value, row) => {
+      const name = value || (row.status === 'pending' || row.status === 'accepted' ? '待派发' : '未分派')
+      return <span className="ticket-cell-nowrap" title={name}>{name}</span>
+    } },
     { title: '创建时间', dataIndex: 'created_at', width: 112, sorter: true, render: (value) => (
       <span className="ticket-cell-time" title={dayjs(value).format('YYYY-MM-DD HH:mm')}>
         {dayjs(value).format('MM-DD HH:mm')}

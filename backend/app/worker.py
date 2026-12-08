@@ -24,9 +24,12 @@ from .database import SessionLocal
 from .models import (
     AiUsageLogModel, KbDocumentModel, KbFeedbackModel, KbNoAnswerQuestionModel, ModelCallModel,
     NotificationModel, NotificationOutboxModel, TicketAttachmentModel, TicketModel, UserModel,
+    WorkOrderModel,
 )
 from .rate_limit import LoginRateLimiter
 from .repositories.aftercare import AftercareRepository, notify_user_channel
+from .services.ticket_rounds import add_service_time, latest_calendar, round_calendar, service_day
+from .sla import ticket_sla
 from .storage import get_kb_object_storage, get_object_storage
 
 logger = logging.getLogger("worker")
@@ -189,6 +192,8 @@ def _recipients_for_ticket(event_type: str, ticket: TicketModel, db) -> set[int]
         )).all()
         recipients.update(admins)
         recipients.discard(ticket.creator_user_id)
+        if ticket.assigned_user_id:
+            recipients.discard(ticket.assigned_user_id)
     return recipients
 
 
@@ -202,7 +207,13 @@ def scan_due_soon(db) -> int:
     settings = get_settings()
     now = datetime.now(timezone.utc)
     threshold = now + timedelta(hours=settings.worker_due_soon_hours)
-    tickets = AftercareRepository(db).due_soon_tickets(threshold, now=now)
+    # The ticket page uses working-time remaining. Keep the notice on that
+    # same judgment, and drop rows the clock-time SQL filter would mark early.
+    tickets = []
+    for ticket in AftercareRepository(db).due_soon_tickets(threshold, now=now):
+        calendar = round_calendar(db, ticket)
+        if ticket_sla(ticket, now, settings.worker_due_soon_hours, calendar)[1] == "due_soon":
+            tickets.append(ticket)
 
     created = 0
     threshold_level = "due_soon"
@@ -214,6 +225,12 @@ def scan_due_soon(db) -> int:
         for user_id in recipients:
             # P0-G: idempotency key = event_type:ticket_id:r{handling_round}:{threshold_level}:{occurrence}:user_id
             idempotency_key = f"ticket_due_soon:{ticket.ticket_id}:r{handling_round}:{threshold_level}:{occurrence}:{user_id}"
+            remaining = int((deadline - now).total_seconds()) if deadline and deadline > now else None
+            if remaining is None:
+                content = f"工单 {ticket.ticket_id} 已进入当前办理时限的后段，请及时处理。"
+            else:
+                hours, minutes = divmod(remaining // 60, 60)
+                content = f"工单 {ticket.ticket_id} 已进入当前时限的后段，剩余约 {hours} 小时 {minutes} 分钟，请及时处理。"
             inserted_id = db.scalar(insert(NotificationOutboxModel).values(
                 id=str(uuid4()),
                 event_type="ticket_due_soon",
@@ -221,7 +238,7 @@ def scan_due_soon(db) -> int:
                 ticket_id=ticket.ticket_id,
                 channel="in_app",
                 title="工单即将超时",
-                content=f"工单 {ticket.ticket_id} 距办理时限不足 {settings.worker_due_soon_hours} 小时，请及时处理。",
+                content=content,
                 status="pending",
                 idempotency_key=idempotency_key,
                 next_retry_at=now,
@@ -268,6 +285,53 @@ def scan_overdue(db) -> int:
     if created:
         db.commit()
         logger.info("scan_overdue enqueued %d escalation outbox items", created)
+    return created
+
+
+def scan_summary_waiting(db) -> int:
+    """Remind the assignee and agents when a submitted primary result waits a working day."""
+    now = datetime.now(timezone.utc)
+    tickets = list(db.scalars(select(TicketModel).where(
+        TicketModel.collaboration_status == "awaiting_summary",
+    )).all())
+    created = 0
+    agents = list(db.scalars(select(UserModel.id).where(
+        UserModel.role == "agent", UserModel.is_active.is_(True),
+    )).all())
+    for ticket in tickets:
+        primary = db.scalar(select(WorkOrderModel).where(
+            WorkOrderModel.ticket_id == ticket.ticket_id,
+            WorkOrderModel.task_type == "primary",
+            WorkOrderModel.status == "submitted",
+        ))
+        if primary is None or primary.submitted_at is None:
+            continue
+        calendar = round_calendar(db, ticket) or latest_calendar(db)
+        if now < add_service_time(primary.submitted_at, service_day(calendar), calendar):
+            continue
+        recipients = set(agents)
+        if primary.assignee_user_id:
+            recipients.add(primary.assignee_user_id)
+        occurrence = primary.submitted_at.isoformat()
+        handling_round = ticket.handling_round or 1
+        for user_id in recipients:
+            idempotency_key = f"summary_waiting:{ticket.ticket_id}:r{handling_round}:{occurrence}:{user_id}"
+            inserted_id = db.scalar(insert(NotificationOutboxModel).values(
+                id=str(uuid4()),
+                event_type="summary_waiting",
+                recipient_user_id=user_id,
+                ticket_id=ticket.ticket_id,
+                channel="in_app",
+                title="主办结果待汇总",
+                content=f"工单 {ticket.ticket_id} 的主办结果已提交超过一个工作日，仍等待汇总。",
+                status="pending",
+                idempotency_key=idempotency_key,
+                next_retry_at=now,
+            ).on_conflict_do_nothing(index_elements=["idempotency_key"]).returning(NotificationOutboxModel.id))
+            created += int(inserted_id is not None)
+    if created:
+        db.commit()
+        logger.info("scan_summary_waiting enqueued %d outbox items", created)
     return created
 
 
@@ -460,6 +524,7 @@ def run_worker() -> None:
             with SessionLocal() as db:
                 scan_due_soon(db)
                 scan_overdue(db)
+                scan_summary_waiting(db)
                 process_outbox(db)
                 global _worker_health
                 _worker_health = _collect_health(db)

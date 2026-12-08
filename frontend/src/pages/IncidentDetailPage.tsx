@@ -201,7 +201,7 @@ export function IncidentDetailPage() {
               size="small"
               className="incident-task-card"
               style={{ marginBottom: 12 }}
-              title={`${t.type === 'primary' ? '主办' : '协办'} · ${departments.data?.find((d) => d.id === t.department_id)?.name || `部门 ${t.department_id}`}`}
+              title={`${t.type === 'primary' ? '主办' : '协办'} · ${departments.data?.find((d) => d.id === t.department_id)?.name || (t.type === 'primary' ? '主办部门' : '协办部门')}`}
               extra={
                 <Space wrap>
                   <Tag>
@@ -235,10 +235,10 @@ export function IncidentDetailPage() {
                 </Space>
               }
             >
-              <p>办理要求：{t.instructions}</p>
+              <p>办理要求：{data.result && t.instructions === data.result.public_facts ? '与已签认事实相同' : t.instructions}</p>
               {t.result_summary && <p>结果摘要：{t.result_summary}</p>}
               {t.result_measures && <p>处理措施：{t.result_measures}</p>}
-              {t.public_content && <p>可公开事实：{t.public_content}</p>}
+              {t.public_content && <p>可公开事实：{data.result && t.public_content === data.result.public_facts ? '与已签认事实相同' : t.public_content}</p>}
               {t.return_reason && <Alert type="warning" title="退回原因" description={t.return_reason} />}
             </Card>
           ))
@@ -259,7 +259,7 @@ export function IncidentDetailPage() {
         <Card title="历史共同结果" className="surface detail-card" style={{ marginTop: 20 }}>
           {data.result_history.map((r) => (
             <p key={r.version}>
-              第 {r.round} 轮 · 版本 {r.version}：{r.public_facts}
+              第 {r.round} 轮 · 版本 {r.version}：{data.result && r.public_facts === data.result.public_facts && r.version !== data.result.version ? '与当前签认事实相同' : r.public_facts}
             </p>
           ))}
         </Card>

@@ -43,6 +43,10 @@ EVENT_COPY = {
     "appeal_rejected": ("申诉审核结果", "工单 {ticket_id} 的申诉未通过审核：{detail}"),
     "appeal_completed": ("申诉处理完成", "工单 {ticket_id} 的重新办理结果已出具：{detail}"),
     "appeal_prompt": ("请提交正式申诉", "电话回访中记录到您对工单 {ticket_id} 有异议，请在申诉期限内提交正式申诉。"),
+    "supplement_submitted": ("市民已补充材料", "工单 {ticket_id} 的市民已提交补充说明，请继续受理。"),
+    "review_requested": ("待坐席复核", "工单 {ticket_id} 的办理结果已汇总，请审核后发布。"),
+    "dispatch_returned": ("工单被退回", "工单 {ticket_id} 已退回，需要重新派发。"),
+    "department_returned": ("请补充后重新提交", "工单 {ticket_id} 已被退回，请补充办理结果后重新提交。"),
 }
 
 
@@ -132,11 +136,12 @@ class AftercareService:
             recipients.update(self._work_order_assignee_ids(ticket))
             recipients.update(self._role_user_ids("admin"))
             return recipients
+        if event_type in {"review_requested", "dispatch_returned", "supplement_submitted"}:
+            recipients.update(self._role_user_ids("agent"))
+            return recipients
         if event_type == "appeal_submitted":
-            # Only admins review appeals — do not broadcast to all agents.
+            # Only admins review appeals. The assigned department cannot.
             recipients.update(self._role_user_ids("admin"))
-            if ticket.assigned_user_id:
-                recipients.add(ticket.assigned_user_id)
             recipients.discard(ticket.creator_user_id)
             return recipients
         # Other events: keep existing recipient logic
@@ -152,7 +157,7 @@ class AftercareService:
         return recipients
 
     def emit(self, event_type: str, ticket, *, detail: str = "", occurrence: str | int | None = None,
-             recipient_ids: set[int] | None = None, threshold_level: str = "info") -> None:
+             recipient_ids: set[int] | None = None, threshold_level: str = "info", commit: bool = True) -> None:
         title, template = EVENT_COPY[event_type]
         content = template.format(ticket_id=ticket.ticket_id, detail=detail)
         recipients = recipient_ids if recipient_ids is not None else self._recipients(event_type, ticket)
@@ -167,7 +172,17 @@ class AftercareService:
             event_key=f"{event_type}:{ticket.ticket_id}:r{handling_round}:{threshold_level}:{marker}:{user_id}",
             metadata_json=json.dumps({"ticket_id": ticket.ticket_id, "handling_round": handling_round, "threshold_level": threshold_level}, ensure_ascii=False),
         ) for user_id in recipients]
-        self.notifications.add_missing(items)
+        self.notifications.add_missing(items, commit=commit)
+
+    def enqueue_now(self, event_type: str, ticket, **kwargs) -> None:
+        """Write the outbox row and the inbox row in the current transaction."""
+        self.enqueue(event_type, ticket, **kwargs)
+        self.emit(
+            event_type, ticket, commit=False,
+            detail=kwargs.get("detail", ""),
+            occurrence=kwargs.get("occurrence"),
+            recipient_ids=kwargs.get("recipient_ids"),
+        )
 
     def enqueue(self, event_type: str, ticket, *, detail: str = "", occurrence: str | int | None = None,
                 recipient_ids: set[int] | None = None, principal: Principal | None = None) -> None:

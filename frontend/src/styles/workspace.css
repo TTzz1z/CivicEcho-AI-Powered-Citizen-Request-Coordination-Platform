@@ -1049,7 +1049,8 @@ button.chat-history-delete { border: 0; padding: 0; background: transparent; cur
   color: var(--ce-muted);
   margin-top: 4px;
 }
-.ticket-compact-state { display: flex; flex-wrap: wrap; gap: 6px; }
+.ticket-compact-state { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ticket-attention { color: #9a3412; font-size: 12px; font-weight: 600; line-height: 1.3; }
 .workspace-ticket-table .ant-pagination { padding-inline: 14px; }
 .workspace-ticket-table .ant-table-thead > tr > th {
   white-space: nowrap;
@@ -1164,6 +1165,10 @@ button.chat-history-delete { border: 0; padding: 0; background: transparent; cur
 .ops-page { container-type: inline-size; }
 
 .ops-sla-history { margin: -8px 0 18px; color: var(--ce-tertiary); font-size: 12px; }
+.ops-intervention { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 12px; margin: 0 0 18px; }
+.ops-intervention a { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--ce-line); border-radius: 8px; color: var(--ce-ink); text-decoration: none; background: #fff; }
+.ops-intervention a span { font-size: 13px; color: var(--ce-muted, #71717a); }
+.ops-intervention a strong { font-size: 28px; line-height: 1.1; font-weight: 650; }
 .initiative-filter { display: inline-flex; align-items: center; gap: 8px; color: var(--ce-muted); font-size: 13px; }
 .initiative-filter select {
   padding: 4px 6px;

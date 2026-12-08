@@ -191,10 +191,32 @@ class AiService:
                 "automatic_decision": False}, 95 if urgent or sensitive else 78 if infra_signals else 62
 
     @staticmethod
+    def _primary_submission(ticket):
+        orders = list(getattr(ticket, "work_orders", None) or [])
+        submitted = [
+            order for order in orders
+            if getattr(order, "task_type", None) == "primary"
+            and getattr(order, "status", None) == "submitted"
+            and (getattr(order, "result_summary", None) or "").strip()
+        ]
+        return submitted[-1] if submitted else None
+
+    @staticmethod
+    def _fact_text(ticket, ticket_key: str, order_key: str) -> str:
+        direct = (getattr(ticket, ticket_key, None) or "").strip()
+        if direct:
+            return direct
+        primary = AiService._primary_submission(ticket)
+        if primary is None:
+            return ""
+        return (getattr(primary, order_key, None) or "").strip()
+
+    @staticmethod
     def _handling_facts_sufficient(ticket) -> bool:
         filled = [
-            bool((getattr(ticket, key, None) or "").strip())
-            for key in ("resolution_summary", "resolution_measures", "public_reply")
+            AiService._fact_text(ticket, "resolution_summary", "result_summary"),
+            AiService._fact_text(ticket, "resolution_measures", "result_measures"),
+            AiService._fact_text(ticket, "public_reply", "public_content"),
         ]
         return sum(1 for item in filled if item) >= 2
 
@@ -267,14 +289,18 @@ class AiService:
 
     def _handling_bundle(self, ticket):
         facts_ok = self._handling_facts_sufficient(ticket)
+        summary = self._fact_text(ticket, "resolution_summary", "result_summary")
+        measures = self._fact_text(ticket, "resolution_measures", "result_measures")
+        public_reply = self._fact_text(ticket, "public_reply", "public_content")
+        outcome = self._fact_text(ticket, "resolution_outcome", "result_outcome")
         missing = []
-        if not (ticket.resolution_summary or "").strip():
+        if not summary:
             missing.append("核查结果/处理摘要")
-        if not (ticket.resolution_measures or "").strip():
+        if not measures:
             missing.append("处理措施")
-        if not (ticket.public_reply or "").strip():
+        if not public_reply:
             missing.append("对市民回复要点")
-        if not (ticket.resolution_outcome or "").strip():
+        if not outcome:
             missing.append("当前处理结果")
         dept_name = ticket.department.name if getattr(ticket, "department", None) else "本部门"
         checklist = [
@@ -294,9 +320,9 @@ class AiService:
         reply_template = PLACEHOLDER_REPLY
         reply_draft = reply_template if not facts_ok else (
             f"您好：您反映的“{(ticket.description or '')[:80]}”事项，"
-            f"{ticket.resolution_summary or ''}。"
-            f"处理措施：{ticket.resolution_measures or ''}。"
-            f"{ticket.public_reply or ''}"
+            f"{summary}。"
+            f"处理措施：{measures}。"
+            f"{public_reply}"
         )
         payload = {
             "capability": CAP_HANDLING_ASSISTANT,
@@ -304,11 +330,7 @@ class AiService:
                 "description": (ticket.description or "")[:200],
                 "assigned_department": dept_name,
                 "classification": ticket.category.name if ticket.category else "未分类",
-                "known_facts": [
-                    item for item in [
-                        ticket.resolution_summary, ticket.resolution_measures, ticket.public_reply,
-                    ] if item
-                ],
+                "known_facts": [item for item in [summary, measures, public_reply] if item],
             },
             "verification_checklist": checklist,
             "handling_plan": plan,

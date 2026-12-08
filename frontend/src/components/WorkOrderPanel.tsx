@@ -71,6 +71,17 @@ export function WorkOrderPanel({ticket,user,onChanged,collapseCompleted=false}:{
     setStaffDepartment(next === 'assign' ? order?.department_id : undefined)
     if(next==='create')form.setFieldsValue({task_type:primary?'support':'primary'})
     if(next==='submit'||next==='summarize'||next==='review_resolve')form.setFieldsValue({result_outcome:'resolved',resolution_outcome:'resolved'})
+    if(next==='summarize'){
+      const submitted=ticket.work_orders.find(order=>order.task_type==='primary'&&order.status==='submitted'&&order.result_summary)
+        ??ticket.work_orders.find(order=>order.status==='submitted'&&order.result_summary)
+      if(submitted)form.setFieldsValue({
+        resolution_summary:submitted.result_summary||undefined,
+        resolution_measures:submitted.result_measures||undefined,
+        resolution_outcome:submitted.result_outcome||'resolved',
+        public_reply:submitted.public_content||undefined,
+        internal_note:submitted.internal_note||undefined,
+      })
+    }
     if (next === 'review_resolve' && ticket.review_draft) {
       form.setFieldsValue({ ...ticket.review_draft, internal_note: ticket.review_draft.internal_note ?? undefined })
     }
@@ -116,11 +127,12 @@ export function WorkOrderPanel({ticket,user,onChanged,collapseCompleted=false}:{
   return <Card className="surface detail-card collaboration-panel" style={{marginTop:20}} title={<Space><ApartmentOutlined/>部门协同任务<Tag color={ticket.collaboration_status==='disputed'?'red':ticket.collaboration_status==='completed'?'green':'cyan'}>{collaborationLabels[ticket.collaboration_status]}</Tag></Space>} extra={<Space wrap>
     {canCreate&&<Button type="primary" icon={<TeamOutlined/>} onClick={()=>open('create')}>新增任务</Button>}
     {canSummarize&&<Button type="primary" icon={<CheckCircleOutlined/>} onClick={()=>open('summarize')}>汇总最终答复</Button>}
-    {canReviewResolve&&<Button type="primary" icon={<CheckCircleOutlined aria-hidden/>} onClick={()=>open('review_resolve')}>审核办结</Button>}
+    {canReviewResolve&&<Button id="review-resolve-action" type="primary" icon={<CheckCircleOutlined aria-hidden/>} onClick={()=>open('review_resolve')}>审核办结</Button>}
     {canReviewResolve&&!sharedIncident&&primary&&<Button icon={<RollbackOutlined/>} onClick={()=>open('return_to_department')}>退回部门</Button>}
     {editable&&!sharedIncident&&user.role!=='citizen'&&ticket.collaboration_status!=='disputed'&&ticket.collaboration_status!=='awaiting_review'&&ticket.work_orders.length>0&&<Button danger onClick={()=>open('dispute')}>归属争议</Button>}
     {editable&&user.role==='admin'&&ticket.collaboration_status==='disputed'&&<Button danger type="primary" onClick={()=>open('resolve_dispute')}>协调争议</Button>}
   </Space>}>
+    {ticket.collaboration_status==='awaiting_summary'&&!canSummarize&&<Alert showIcon type="info" message={`下一步由${primary?.department_name||'主办部门'}汇总最终答复`} style={{marginBottom:16}}/>}
     {ticket.collaboration_status==='awaiting_dispatch'&&<Alert showIcon type="warning" message="主办部门已退回，等待坐席重新派发" description={ticket.dispatch_return_reason} style={{marginBottom:16}}/>}
     {ticket.collaboration_status==='awaiting_review'&&<Alert showIcon type="info" message={sharedIncident ? '逐单答复已准备，等待坐席审核发布' : '主办部门已提交答复，等待坐席审核办结'} style={{marginBottom:16}}/>}
     {ticket.collaboration_status==='disputed'&&<Alert showIcon type="error" message="责任归属存在争议" description={ticket.dispute_reason} style={{marginBottom:16}}/>}

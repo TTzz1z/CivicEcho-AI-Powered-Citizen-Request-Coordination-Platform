@@ -6,6 +6,14 @@ import { renderApp } from '../test/render'
 import { getAftercareSummary, listAppeals, listFollowUps } from '../api/aftercare'
 import { AftercarePage } from './AftercarePage'
 
+vi.mock('../api/tickets', async () => {
+  const actual = await vi.importActual<typeof import('../api/tickets')>('../api/tickets')
+  return {
+    ...actual,
+    listTickets: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20 }),
+  }
+})
+
 const authState = { user: { id: 4, role: 'admin', display_name: '管理员' } }
 
 vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ user: authState.user }) }))

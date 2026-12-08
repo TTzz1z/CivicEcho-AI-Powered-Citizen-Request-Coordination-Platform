@@ -391,6 +391,7 @@ class TicketRead(BaseModel):
     suggested_channel: Optional[str] = None
     needs_supplement: bool = False
     collaboration_status: str = "none"
+    reviewer_returned: bool = False
     supplement_reason: Optional[str] = None
     supplement_requested_at: Optional[datetime] = None
     supplemented_at: Optional[datetime] = None
@@ -657,15 +658,20 @@ class TicketFilterQuery(BaseModel):
     department_id: Optional[int] = Field(default=None, gt=0)
     category_id: Optional[int] = Field(default=None, gt=0)
     priority: Optional[str] = None
-    sla_state: Optional[Literal["on_track", "due_soon", "overdue", "paused", "completed_late", "not_applicable"]] = None
-    work_queue: Optional[Literal["awaiting_review", "returned"]] = None
+    sla_state: Optional[Literal["on_track", "due_soon", "overdue", "paused", "completed_on_time", "completed_late", "not_applicable"]] = None
+    work_queue: Optional[Literal[
+        "awaiting_review", "returned", "awaiting_citizen", "awaiting_summary",
+        "dissatisfied_followup", "actionable",
+    ]] = None
     sla_population: bool = False
+    handling_only: bool = False
+    exclude_awaiting_review: bool = False
     created_from: Optional[datetime] = None
     created_to: Optional[datetime] = None
     keyword: Optional[str] = Field(default=None, max_length=100)
     mine: bool = False
     my_department: bool = False
-    sort: Literal["created_at", "updated_at", "priority"] = "created_at"
+    sort: Literal["created_at", "updated_at", "priority", "deadline", "handoff"] = "created_at"
     order: Literal["asc", "desc"] = "desc"
 
     @field_validator("status")
@@ -1014,8 +1020,18 @@ class InitiativeStageCounts(BaseModel):
     closed: int = 0
 
 
+class InterventionCounts(BaseModel):
+    awaiting_summary: int = 0
+    awaiting_review: int = 0
+    returned: int = 0
+    awaiting_citizen: int = 0
+    dissatisfied_followup: int = 0
+    pending_appeals: int = 0
+
+
 class DashboardData(BaseModel):
     initiative_counts: InitiativeStageCounts
+    intervention: InterventionCounts = Field(default_factory=InterventionCounts)
     sla_history: dict[str, int] = Field(default_factory=dict)
     metrics: list[DashboardMetric]
     status_distribution: list[DashboardSlice]
@@ -1031,6 +1047,7 @@ class AuditLogRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     actor_user_id: Optional[int]
+    actor_name: Optional[str] = None
     actor_type: str
     action: str
     resource_type: Optional[str]

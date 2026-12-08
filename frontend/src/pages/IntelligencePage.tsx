@@ -34,7 +34,7 @@ const HANDLING_TYPES: AiSuggestionType[] = ['handling_assistant']
 const DEPT_PAGE_SIZE = 8
 const TICKET_ID_PATTERN = /^QT[A-Z0-9_-]{6,}$/i
 
-type DeptQueueTab = 'all' | 'assigned' | 'processing'
+type DeptQueueTab = 'all' | 'assigned' | 'processing' | 'waiting_agent'
 
 const INTEGRATION_META: Record<string, { name: string; desc: string }> = {
   oidc: { name: '统一身份认证（OIDC）', desc: '单点登录与政务身份鉴权' },
@@ -174,16 +174,18 @@ function HandlingBody({ item }: { item: AiSuggestion }) {
         { key: 'm', label: '缺失办理事实', children: missingFacts.join('、') || '无' },
       ]} />
 
-      {replyText && (
+      {factsOk && replyText ? (
         <div className="dept-handling-draft">
           <div className="dept-handling-draft-head">
-            <span>{factsOk ? '回复文书草稿（含已填事实，仍需人工复核）' : '回复模板（尚未填写真实办理事实，仅占位符）'}</span>
-            <Tag color={factsOk ? 'green' : 'default'}>{factsOk ? '已含办理事实' : '待补充事实'}</Tag>
+            <span>回复文书草稿（含已填事实，仍需人工复核）</span>
+            <Tag color="green">已含办理事实</Tag>
           </div>
           <Typography.Paragraph copyable style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>
             {replyText}
           </Typography.Paragraph>
         </div>
+      ) : (
+        <Alert type="info" showIcon title="尚未形成可对外答复" description="请先补齐上面的办理事实。这里不提供可以复制到公开答复的正文。" />
       )}
     </div>
   )
@@ -307,7 +309,10 @@ function DepartmentHandlingWorkbench() {
 
   const filters: TicketFilters = {
     my_department: true,
-    status: queueTab === 'all' ? undefined : queueTab,
+    status: queueTab === 'all' || queueTab === 'waiting_agent' ? undefined : queueTab,
+    handling_only: queueTab !== 'waiting_agent',
+    exclude_awaiting_review: queueTab !== 'waiting_agent',
+    work_queue: queueTab === 'waiting_agent' ? 'awaiting_review' : undefined,
     keyword: keyword || undefined,
     page,
     page_size: DEPT_PAGE_SIZE,
@@ -484,6 +489,7 @@ function DepartmentHandlingWorkbench() {
               { key: 'all', label: '全部在办', disabled: busy },
               { key: 'assigned', label: '已派发', disabled: busy },
               { key: 'processing', label: '处理中', disabled: busy },
+              { key: 'waiting_agent', label: '等坐席', disabled: busy },
             ]}
             onChange={(next) => {
               setQueueTab(next as DeptQueueTab)
@@ -552,7 +558,24 @@ function DepartmentHandlingWorkbench() {
                         <span className="triage-summary-mobile">{row.description}</span>
                       </th>
                       <td className="triage-summary-column"><span>{row.description}</span></td>
-                      <td><TicketStatusTag status={row.status} label={row.status_label} /></td>
+                      <td>
+                        <TicketStatusTag status={row.status} label={row.status_label} />
+                        {({
+                          awaiting_citizen: '待补充材料',
+                          awaiting_dispatch: '待重新派发',
+                          awaiting_summary: '待主办汇总',
+                          awaiting_review: '等坐席复核',
+                          disputed: '归属争议',
+                        } as Record<string, string>)[row.collaboration_status] && (
+                          <div className="ticket-attention">{({
+                            awaiting_citizen: '待补充材料',
+                            awaiting_dispatch: '待重新派发',
+                            awaiting_summary: '待主办汇总',
+                            awaiting_review: '等坐席复核',
+                            disputed: '归属争议',
+                          } as Record<string, string>)[row.collaboration_status]}</div>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

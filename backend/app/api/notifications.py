@@ -376,8 +376,10 @@ class DeliveryStatus(BaseModel):
     id: str
     title: str
     ticket_id: str | None
+    event_type: str | None = None
     status: str
     retry_count: int
+    error_message: str | None = None
     created_at: datetime
     next_retry_at: datetime | None
     sent_at: datetime | None

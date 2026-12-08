@@ -65,6 +65,7 @@ export function KbRagPanel({ title, eyebrow, description, enableFilters = false 
   const [streamingResult, setStreamingResult] = useState<SearchAnswer | null>(null)
   const [streamError, setStreamError] = useState<unknown>(null)
   const [rated, setRated] = useState<SearchAnswer | null>(null)
+  const [feedbackChoice, setFeedbackChoice] = useState<FeedbackType | null>(null)
   const activeRequest = useRef<AbortController | null>(null)
   const streamingRef = useRef<SearchAnswer | null>(null)
 
@@ -82,7 +83,7 @@ export function KbRagPanel({ title, eyebrow, description, enableFilters = false 
       comment: '',
       route: roleToRoute(user?.role),
     }),
-    onSuccess: (_, submission) => { setRated(submission.answer); message.success('反馈已记录，感谢您的支持') },
+    onSuccess: (_, submission) => { setRated(submission.answer); setFeedbackChoice(submission.type); message.success(feedbackChoice ? '已改为这条反馈' : '反馈已记录，感谢您的支持') },
     onError: e => message.error(e instanceof ApiError ? e.message : '反馈提交失败'),
   })
 
@@ -100,6 +101,8 @@ export function KbRagPanel({ title, eyebrow, description, enableFilters = false 
     setStreamingResult(null)
     setStreamError(null)
     setPhase('retrieving')
+    setFeedbackChoice(null)
+    setRated(null)
 
     const isCurrent = () => activeRequest.current === controller && !controller.signal.aborted
 
@@ -306,6 +309,7 @@ export function KbRagPanel({ title, eyebrow, description, enableFilters = false 
           streaming
           showFeedback={false}
           feedbackSent={false}
+          feedbackChoice={null}
           onFeedback={() => {}}
           feedbackLoading={false}
         />
@@ -319,6 +323,7 @@ export function KbRagPanel({ title, eyebrow, description, enableFilters = false 
           stopped={result.stopped}
           showFeedback={!result.stopped}
           feedbackSent={rated === result}
+          feedbackChoice={rated === result ? feedbackChoice : null}
           onFeedback={(type) => feedback.mutate({ answer: result, type })}
           feedbackLoading={feedback.isPending}
           onRetry={() => form.submit()}
@@ -339,7 +344,7 @@ function roleToRoute(role?: Role) {
 }
 
 function KbRagResultCard({
-  result, question, role, streaming = false, stopped = false, showFeedback = true, feedbackSent, onFeedback, feedbackLoading, onRetry,
+  result, question, role, streaming = false, stopped = false, showFeedback = true, feedbackSent, feedbackChoice, onFeedback, feedbackLoading, onRetry,
 }: {
   result: KbRagAnswer
   question: string
@@ -348,6 +353,7 @@ function KbRagResultCard({
   stopped?: boolean
   showFeedback?: boolean
   feedbackSent: boolean
+  feedbackChoice?: FeedbackType | null
   onFeedback: (t: FeedbackType) => void
   feedbackLoading: boolean
   onRetry?: () => void
@@ -417,33 +423,18 @@ function KbRagResultCard({
 
           <Space wrap>
             <Typography.Text type="secondary">本次回答是否有帮助？</Typography.Text>
-            <Button
-              size="small"
-              icon={<LikeOutlined aria-hidden />}
-              disabled={feedbackSent}
-              loading={feedbackLoading}
-              onClick={() => onFeedback('helpful')}
-            >有帮助</Button>
-            <Button
-              size="small"
-              icon={<DislikeOutlined aria-hidden />}
-              disabled={feedbackSent}
-              loading={feedbackLoading}
-              onClick={() => onFeedback('inaccurate')}
-            >不准确</Button>
-            <Button
-              size="small"
-              disabled={feedbackSent}
-              loading={feedbackLoading}
-              onClick={() => onFeedback('outdated')}
-            >政策过时</Button>
-            <Button
-              size="small"
-              disabled={feedbackSent}
-              loading={feedbackLoading}
-              onClick={() => onFeedback('no_answer')}
-            >未解答</Button>
-            {feedbackSent && <Typography.Text type="success">已记录</Typography.Text>}
+            {(['helpful', 'inaccurate', 'outdated', 'no_answer'] as const).map(type => (
+              <Button
+                key={type}
+                size="small"
+                type={feedbackChoice === type ? 'primary' : 'default'}
+                icon={type === 'helpful' ? <LikeOutlined aria-hidden /> : type === 'inaccurate' ? <DislikeOutlined aria-hidden /> : undefined}
+                loading={feedbackLoading}
+                disabled={feedbackLoading}
+                onClick={() => onFeedback(type)}
+              >{{ helpful: '有帮助', inaccurate: '不准确', outdated: '政策过时', no_answer: '未解答' }[type]}</Button>
+            ))}
+            {feedbackSent && <Typography.Text type="success">{feedbackChoice ? '已记录，可改选' : '已记录'}</Typography.Text>}
           </Space>
         </>
       )}

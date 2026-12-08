@@ -30,7 +30,7 @@ export function OperationsTrend({ points, timezone }: {
   }), [points])
 
   return <Card title="诉求登记趋势" className="surface ops-trend">
-    <p className="ops-chart-note">按工单创建日期统计近 14 天，含今天{timezone ? ` · ${timezone}` : ''}</p>
+    <p className="ops-chart-note">只统计近 14 天新建的工单，按{timezone || 'Asia/Shanghai'}的创建日期计数。没有新建的日期不出现在图上。</p>
     <ChartPanel label="近 14 天每日新增工单折线图" option={option} empty={!points?.length} />
     {!!points?.length && <Collapse bordered={false} items={[{ key: 'data', label: '查看每日数据', children:
       <WorkspaceTableRegion label="每日新增工单">

@@ -11,6 +11,9 @@ from ..config import get_settings
 from ..models import CategoryModel, TicketFeedbackModel, TicketModel, TicketStatusHistoryModel, TicketRoundModel, WorkOrderHistoryModel, WorkOrderModel
 from ..schemas import TicketFilterQuery, TicketQuery
 from ..sla import active_deadline_matches, calendar_thresholds, sla_filter
+from ..ticket_queues import (
+    actionable_queue_condition, dissatisfied_followup_condition, returned_queue_condition,
+)
 from .base import CreateResult, PageResult, TicketRepository
 
 
@@ -90,21 +93,35 @@ class PostgreSQLTicketRepository(TicketRepository):
             statement = statement.where(TicketModel.assigned_department_id == principal.department_id)
         if query.work_queue == "awaiting_review":
             statement = statement.where(TicketModel.collaboration_status == "awaiting_review")
+        elif query.work_queue == "awaiting_citizen":
+            statement = statement.where(TicketModel.collaboration_status == "awaiting_citizen")
         elif query.work_queue == "returned":
-            returned = WorkOrderModel.status == "returned"
-            reviewer_return = and_(
-                WorkOrderModel.status == "processing", WorkOrderModel.task_type == "primary",
-                WorkOrderModel.history.any(and_(
-                    WorkOrderHistoryModel.action == "return_to_department",
-                    WorkOrderHistoryModel.created_at >= func.coalesce(WorkOrderModel.accepted_at, WorkOrderModel.created_at),
-                )),
-            )
+            condition = returned_queue_condition()
             if principal.role == "department_staff":
-                reviewer_return = and_(reviewer_return, WorkOrderModel.department_id == principal.department_id)
-            statement = statement.where(or_(
-                and_(TicketModel.collaboration_status == "awaiting_dispatch", TicketModel.work_orders.any(returned)),
-                and_(TicketModel.collaboration_status == "in_progress", TicketModel.work_orders.any(reviewer_return)),
-            ))
+                own_return = and_(
+                    WorkOrderModel.status == "processing", WorkOrderModel.task_type == "primary",
+                    WorkOrderModel.department_id == principal.department_id,
+                    WorkOrderModel.history.any(and_(
+                        WorkOrderHistoryModel.action == "return_to_department",
+                        WorkOrderHistoryModel.created_at >= func.coalesce(WorkOrderModel.accepted_at, WorkOrderModel.created_at),
+                    )),
+                )
+                condition = or_(
+                    and_(TicketModel.collaboration_status == "awaiting_dispatch",
+                         TicketModel.work_orders.any(WorkOrderModel.status == "returned")),
+                    and_(TicketModel.collaboration_status == "in_progress", TicketModel.work_orders.any(own_return)),
+                )
+            statement = statement.where(condition)
+        elif query.work_queue == "awaiting_summary":
+            statement = statement.where(TicketModel.collaboration_status == "awaiting_summary")
+        elif query.work_queue == "dissatisfied_followup":
+            statement = statement.where(dissatisfied_followup_condition())
+        elif query.work_queue == "actionable":
+            statement = statement.where(actionable_queue_condition())
+        if query.handling_only:
+            statement = statement.where(TicketModel.status.in_(("assigned", "processing")))
+        if query.exclude_awaiting_review:
+            statement = statement.where(TicketModel.collaboration_status != "awaiting_review")
         if query.sla_population:
             statement = statement.where(active_deadline_matches(lambda deadline: deadline.is_not(None)))
         if query.sla_state:
@@ -117,12 +134,31 @@ class PostgreSQLTicketRepository(TicketRepository):
     def list(self, query: TicketQuery, principal: Principal) -> PageResult:
         filtered = self._filtered(query, principal)
         total = int(self.db.scalar(select(func.count()).select_from(filtered.order_by(None).subquery())) or 0)
-        order_column = {
-            "created_at": TicketModel.created_at,
-            "updated_at": TicketModel.updated_at,
-            "priority": case({"normal": 1, "expedited": 2, "urgent": 3, "major": 4}, value=TicketModel.priority),
-        }[query.sort]
-        order = order_column.asc() if query.order == "asc" else order_column.desc()
+        if query.sort == "handoff":
+            rank = case(
+                (TicketModel.collaboration_status == "awaiting_summary", 0),
+                (TicketModel.collaboration_status == "awaiting_review", 1),
+                (TicketModel.collaboration_status == "awaiting_dispatch", 2),
+                (TicketModel.collaboration_status == "awaiting_citizen", 3),
+                else_=9,
+            )
+            order = rank.asc()
+            statement_order_tail = TicketModel.created_at.desc()
+        elif query.sort == "deadline":
+            deadline = case(
+                (TicketModel.status == "pending", TicketModel.accept_due_at),
+                else_=TicketModel.resolve_due_at,
+            )
+            order = deadline.asc().nulls_last() if query.order == "asc" else deadline.desc().nulls_last()
+            statement_order_tail = TicketModel.id.desc()
+        else:
+            order_column = {
+                "created_at": TicketModel.created_at,
+                "updated_at": TicketModel.updated_at,
+                "priority": case({"normal": 1, "expedited": 2, "urgent": 3, "major": 4}, value=TicketModel.priority),
+            }[query.sort]
+            order = order_column.asc() if query.order == "asc" else order_column.desc()
+            statement_order_tail = TicketModel.id.desc()
         statement = (
             filtered.options(
                 joinedload(TicketModel.creator), joinedload(TicketModel.assignee),
@@ -131,20 +167,54 @@ class PostgreSQLTicketRepository(TicketRepository):
                 joinedload(TicketModel.current_round).joinedload(TicketRoundModel.accept_calendar),
                 joinedload(TicketModel.category).joinedload(CategoryModel.parent).joinedload(CategoryModel.parent),
             )
-            .order_by(order, TicketModel.id.desc())
+            .order_by(order, statement_order_tail, TicketModel.id.desc())
             .offset((query.page - 1) * query.page_size)
             .limit(query.page_size)
         )
-        return PageResult(list(self.db.scalars(statement).all()), total)
+        items = list(self.db.scalars(statement).unique().all())
+        self._mark_reviewer_returns(items)
+        return PageResult(items, total)
+
+    def _mark_reviewer_returns(self, tickets) -> None:
+        ids = [ticket.ticket_id for ticket in tickets]
+        if not ids:
+            return
+        marked = set(self.db.scalars(select(WorkOrderModel.ticket_id).where(
+            WorkOrderModel.ticket_id.in_(ids),
+            WorkOrderModel.task_type == "primary",
+            WorkOrderModel.status == "processing",
+            WorkOrderModel.history.any(WorkOrderHistoryModel.action == "return_to_department"),
+        )).all())
+        for ticket in tickets:
+            ticket.reviewer_returned = ticket.ticket_id in marked
 
     def list_for_export(self, query: TicketFilterQuery, principal: Principal, *, limit: int = 5000) -> list[TicketModel]:
         filtered = self._filtered(query, principal)
-        order_column = {
-            "created_at": TicketModel.created_at,
-            "updated_at": TicketModel.updated_at,
-            "priority": case({"normal": 1, "expedited": 2, "urgent": 3, "major": 4}, value=TicketModel.priority),
-        }[query.sort]
-        order = order_column.asc() if query.order == "asc" else order_column.desc()
+        if query.sort == "handoff":
+            rank = case(
+                (TicketModel.collaboration_status == "awaiting_summary", 0),
+                (TicketModel.collaboration_status == "awaiting_review", 1),
+                (TicketModel.collaboration_status == "awaiting_dispatch", 2),
+                (TicketModel.collaboration_status == "awaiting_citizen", 3),
+                else_=9,
+            )
+            order = rank.asc()
+            statement_order_tail = TicketModel.created_at.desc()
+        elif query.sort == "deadline":
+            deadline = case(
+                (TicketModel.status == "pending", TicketModel.accept_due_at),
+                else_=TicketModel.resolve_due_at,
+            )
+            order = deadline.asc().nulls_last() if query.order == "asc" else deadline.desc().nulls_last()
+            statement_order_tail = TicketModel.id.desc()
+        else:
+            order_column = {
+                "created_at": TicketModel.created_at,
+                "updated_at": TicketModel.updated_at,
+                "priority": case({"normal": 1, "expedited": 2, "urgent": 3, "major": 4}, value=TicketModel.priority),
+            }[query.sort]
+            order = order_column.asc() if query.order == "asc" else order_column.desc()
+            statement_order_tail = TicketModel.id.desc()
         statement = (
             filtered.options(
                 joinedload(TicketModel.creator), joinedload(TicketModel.assignee),
@@ -153,7 +223,7 @@ class PostgreSQLTicketRepository(TicketRepository):
                 joinedload(TicketModel.current_round).joinedload(TicketRoundModel.accept_calendar),
                 joinedload(TicketModel.category).joinedload(CategoryModel.parent).joinedload(CategoryModel.parent),
             )
-            .order_by(order, TicketModel.id.desc())
+            .order_by(order, statement_order_tail, TicketModel.id.desc())
             .limit(limit)
         )
         return list(self.db.scalars(statement).all())

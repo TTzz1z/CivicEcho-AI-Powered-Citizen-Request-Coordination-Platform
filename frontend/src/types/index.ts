@@ -44,8 +44,8 @@ export interface Ticket {
   resolution_summary?:string|null; resolution_measures?:string|null; resolution_outcome?:'resolved'|'partially_resolved'|'unresolved'|null;
   public_reply?:string|null; internal_note?:string|null; rejection_reason_code?:string|null; rejection_detail?:string|null;
   suggested_channel?:string|null; needs_supplement:boolean; closure_type?:'citizen_confirmed'|'phone_confirmed'|'admin_override'|null;
-  accept_due_at?:string|null; resolve_due_at?:string|null; remaining_seconds?:number|null; sla_budget_seconds?:number|null; is_overdue:boolean; sla_state:'on_track'|'due_soon'|'overdue'|'paused'|'completed_late'|'not_applicable'; sla_paused_at?:string|null; sla_pause_reason?:string|null; total_paused_seconds:number; reminder_count:number;
-  collaboration_status:CollaborationStatus; supplement_reason?:string|null; supplement_requested_at?:string|null; supplemented_at?:string|null;
+  accept_due_at?:string|null; resolve_due_at?:string|null; remaining_seconds?:number|null; sla_budget_seconds?:number|null; is_overdue:boolean; sla_state:'on_track'|'due_soon'|'overdue'|'paused'|'completed_on_time'|'completed_late'|'not_applicable'; sla_paused_at?:string|null; sla_pause_reason?:string|null; total_paused_seconds:number; reminder_count:number;
+  collaboration_status:CollaborationStatus; reviewer_returned?:boolean; supplement_reason?:string|null; supplement_requested_at?:string|null; supplemented_at?:string|null;
   dispatch_return_reason?:string|null; dispute_reason?:string|null; dispute_resolution?:string|null;
   handling_round:number; appeal_count:number;
   external_platform?:string|null; external_ticket_id?:string|null; external_sync_status?:string|null; external_synced_at?:string|null;
@@ -79,12 +79,12 @@ export interface TicketAttachment {
 }
 export interface AttachmentList { items:TicketAttachment[]; total:number }
 export interface TicketPage { items: Ticket[]; page: number; page_size: number; total: number }
-export interface TicketFilters { page?: number; page_size?: number; status?: TicketStatus; request_type?: string; department_id?: number; sla_population?: boolean; category_id?:number; priority?:Priority; sla_state?:Ticket['sla_state']; work_queue?: 'awaiting_review'|'returned'; keyword?: string; created_from?: string; created_to?: string; mine?: boolean; my_department?: boolean; sort?: 'created_at'|'updated_at'|'priority'; order?: 'asc'|'desc' }
-export interface Dashboard { initiative_counts?: InitiativeCounts; metrics: {key:string;label:string;value:number;unit?:string|null;has_samples?:boolean}[]; sla_history?: { paused:number; completed_late:number }; status_distribution: ChartSlice[]; request_type_distribution: ChartSlice[]; department_distribution: ChartSlice[]; department_sla:{department_id:number;department_name:string;total:number;overdue:number;overdue_rate:number}[]; recent_tickets: Ticket[]; intake_trend?: { day:string; count:number }[]; trend_timezone?:string }
+export interface TicketFilters { page?: number; page_size?: number; status?: TicketStatus; request_type?: string; department_id?: number; sla_population?: boolean; handling_only?: boolean; exclude_awaiting_review?: boolean; category_id?:number; priority?:Priority; sla_state?:Ticket['sla_state']; work_queue?: 'awaiting_review'|'returned'|'awaiting_citizen'|'awaiting_summary'|'dissatisfied_followup'|'actionable'; keyword?: string; created_from?: string; created_to?: string; mine?: boolean; my_department?: boolean; sort?: 'created_at'|'updated_at'|'priority'|'deadline'|'handoff'; order?: 'asc'|'desc' }
+export interface Dashboard { initiative_counts?: InitiativeCounts; intervention?: { awaiting_summary?:number; awaiting_review:number; returned:number; awaiting_citizen:number; dissatisfied_followup?:number; pending_appeals:number }; metrics: {key:string;label:string;value:number;unit?:string|null;has_samples?:boolean}[]; sla_history?: { paused:number; completed_late:number }; status_distribution: ChartSlice[]; request_type_distribution: ChartSlice[]; department_distribution: ChartSlice[]; department_sla:{department_id:number;department_name:string;total:number;overdue:number;overdue_rate:number}[]; recent_tickets: Ticket[]; intake_trend?: { day:string; count:number }[]; trend_timezone?:string }
 export interface ChartSlice { name: string; value: number }
-export interface AuditLog { id:number; actor_user_id?:number|null; actor_type:string; action:string; resource_type?:string|null; resource_id?:string|null; outcome:string; details?:string|null; request_id?:string|null; created_at:string }
+export interface AuditLog { id:number; actor_user_id?:number|null; actor_name?:string|null; actor_type:string; action:string; resource_type?:string|null; resource_id?:string|null; outcome:string; details?:string|null; request_id?:string|null; created_at:string }
 export interface AuditPage { items: AuditLog[]; page:number; page_size:number; total:number }
-export type NotificationEvent='ticket_created'|'ticket_accepted'|'supplement_required'|'ticket_assigned'|'ticket_due_soon'|'processing_completed'|'awaiting_confirmation'|'ticket_closed'|'appeal_submitted'|'appeal_approved'|'appeal_rejected'|'appeal_completed'|'appeal_prompt'
+export type NotificationEvent='ticket_created'|'ticket_accepted'|'supplement_required'|'ticket_assigned'|'ticket_due_soon'|'processing_completed'|'awaiting_confirmation'|'ticket_closed'|'appeal_submitted'|'appeal_approved'|'appeal_rejected'|'appeal_completed'|'appeal_prompt'|'review_requested'|'dispatch_returned'|'department_returned'
 export interface NotificationItem { id:string;ticket_id?:string|null;event_type:NotificationEvent;channel:string;title:string;content:string;status:'unread'|'read';delivery_status:string;read_at?:string|null;created_at:string }
 export interface NotificationPage { items:NotificationItem[];page:number;page_size:number;total:number;unread_count:number }
 export interface NotificationChannel { channel:string;label:string;enabled:boolean;phase:string }
@@ -300,6 +300,7 @@ export interface KbTicketAdvice {
   timeline_risk: string
   similar_cases: string[]
   reply_draft: string
+  facts_sufficient?: boolean
   citations: KbCitation[]
   no_evidence: boolean
   generated_at: string

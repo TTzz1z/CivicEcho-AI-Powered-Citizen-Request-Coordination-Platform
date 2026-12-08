@@ -59,7 +59,7 @@ export function TriageReview({ ticket, item, saving, error, onSave, onQuickActio
       <div className="triage-detail-action">
         <div className="triage-quick-bar">
           {ticket && <Link className="triage-detail-link" to={`/agent/tickets/${ticket.ticket_id}`} aria-label="前往工单详情继续办理">前往工单详情 <ArrowRightOutlined /></Link>}
-          {adopted && onQuickAction && ticket?.status === 'pending' && (
+          {adopted && onQuickAction && ticket?.status === 'pending' && ticket.collaboration_status !== 'awaiting_citizen' && (
             <Button size="small" type="primary" onClick={() => onQuickAction('accept')}>快捷受理</Button>
           )}
           {adopted && onQuickAction && ticket?.status === 'accepted' && (

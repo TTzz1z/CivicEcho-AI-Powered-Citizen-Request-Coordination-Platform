@@ -174,7 +174,19 @@ class AuditRepository:
             statement.order_by(AuditLogModel.created_at.desc(), AuditLogModel.id.desc())
             .offset((page - 1) * page_size).limit(page_size)
         ).all())
+        self._attach_actor_names(items)
         return items, total
+
+    def _attach_actor_names(self, items) -> None:
+        from ..models import UserModel
+        user_ids = {item.actor_user_id for item in items if item.actor_user_id}
+        if not user_ids:
+            return
+        names = dict(self.db.execute(
+            select(UserModel.id, UserModel.display_name).where(UserModel.id.in_(user_ids))
+        ).all())
+        for item in items:
+            item.actor_name = names.get(item.actor_user_id)
 
     def list_for_export(
         self,

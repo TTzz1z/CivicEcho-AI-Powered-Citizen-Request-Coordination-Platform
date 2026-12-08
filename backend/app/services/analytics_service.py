@@ -5,7 +5,10 @@ from ..authorization import AuthorizationPolicy
 from ..models import TicketModel
 from ..repositories.analytics import AnalyticsRepository
 from ..repositories.identity import AuditRepository
-from ..schemas import AuditLogList, DashboardData, DashboardMetric, DashboardSlice, DashboardTrendPoint, DepartmentSlaStat, STATUS_LABELS
+from ..schemas import (
+    AuditLogList, DashboardData, DashboardMetric, DashboardSlice, DashboardTrendPoint, DepartmentSlaStat,
+    InterventionCounts, STATUS_LABELS,
+)
 
 
 class AnalyticsService:
@@ -28,6 +31,7 @@ class AnalyticsService:
         days = [first_day + timedelta(days=offset) for offset in range(14)]
         return DashboardData(
             initiative_counts=self.analytics.initiative_counts(),
+            intervention=InterventionCounts(**self.analytics.intervention_counts()),
             sla_history=self.analytics.sla_history(),
             metrics=[
                 DashboardMetric(key="total", label="工单总数", value=total),

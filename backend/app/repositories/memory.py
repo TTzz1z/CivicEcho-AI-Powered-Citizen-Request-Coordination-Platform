@@ -94,8 +94,27 @@ class InMemoryTicketRepository(TicketRepository):
                 items = [x for x in items if x.creator_user_id == principal.user_id]
         if query.my_department:
             items = [x for x in items if x.assigned_department_id == principal.department_id]
+        if query.work_queue == "awaiting_summary":
+            items = [x for x in items if x.collaboration_status == "awaiting_summary"]
+        elif query.work_queue == "awaiting_review":
+            items = [x for x in items if x.collaboration_status == "awaiting_review"]
+        elif query.work_queue == "awaiting_citizen":
+            items = [x for x in items if x.collaboration_status == "awaiting_citizen"]
+        elif query.work_queue in {"actionable", "returned", "dissatisfied_followup"}:
+            items = [x for x in items if x.collaboration_status in {"awaiting_summary", "awaiting_review", "awaiting_dispatch", "awaiting_citizen"}]
+        if query.handling_only:
+            items = [x for x in items if x.status in {"assigned", "processing"}]
+        if query.exclude_awaiting_review:
+            items = [x for x in items if x.collaboration_status != "awaiting_review"]
         reverse = query.order == "desc"
-        items.sort(key=lambda x: getattr(x, query.sort), reverse=reverse)
+        if query.sort == "deadline":
+            items.sort(key=lambda x: (x.accept_due_at if x.status == "pending" else x.resolve_due_at) or x.created_at, reverse=reverse)
+        elif query.sort == "handoff":
+            rank = {"awaiting_summary": 0, "awaiting_review": 1, "awaiting_dispatch": 2, "awaiting_citizen": 3}
+            items.sort(key=lambda x: x.created_at, reverse=True)
+            items.sort(key=lambda x: rank.get(getattr(x, "collaboration_status", None), 9))
+        else:
+            items.sort(key=lambda x: getattr(x, query.sort), reverse=reverse)
         if query.sla_population:
             items = [item for item in items if item.status in OPEN_STATUSES and active_deadline(item) is not None]
         if query.sla_state:

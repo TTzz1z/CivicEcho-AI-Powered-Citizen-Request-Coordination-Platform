@@ -13,6 +13,8 @@ export interface DeliveryStatus {
   id: string
   title: string
   ticket_id: string | null
+  event_type?: string | null
+  error_message?: string | null
   status: 'pending' | 'failed' | 'sent'
   retry_count: number
   created_at: string

@@ -8,6 +8,11 @@ describe('SlaStatus',()=>{
     renderApp(<SlaStatus state="completed_late" remainingSeconds={-300}/>)
     expect(screen.getByLabelText('SLA 超时办结 · 超出 5 分钟')).toBeInTheDocument()
   })
+  it('does not show a leftover countdown after an on-time completion',()=>{
+    renderApp(<SlaStatus state="completed_on_time" remainingSeconds={3600}/>)
+    expect(screen.getByLabelText('SLA 按时办结')).toBeInTheDocument()
+    expect(screen.queryByText(/剩余/)).not.toBeInTheDocument()
+  })
   it('shows rejected tickets as not applicable',()=>{
     renderApp(<SlaStatus state="not_applicable"/>)
     expect(screen.getByLabelText('SLA 不适用')).toBeInTheDocument()

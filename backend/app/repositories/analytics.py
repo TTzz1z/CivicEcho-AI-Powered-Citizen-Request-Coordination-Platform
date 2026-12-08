@@ -1,12 +1,15 @@
 from datetime import date, datetime, time, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from ..config import get_settings
-from ..models import CategoryModel, DepartmentModel, InitiativeModel, TicketModel, TicketRoundModel
+from ..models import (
+    AppealModel, CategoryModel, DepartmentModel, InitiativeModel, TicketModel, TicketRoundModel,
+)
 from ..sla import active_deadline_matches, calendar_thresholds, historical_completed_late, sla_filter
+from ..ticket_queues import dissatisfied_followup_condition, returned_queue_condition
 
 
 def initiative_stage():
@@ -27,6 +30,21 @@ class AnalyticsRepository:
         return [(str(name), int(value)) for name, value in self.db.execute(
             select(column, func.count(TicketModel.id)).group_by(column)
         ).all()]
+
+    def intervention_counts(self):
+        def count_where(condition):
+            return int(self.db.scalar(select(func.count()).select_from(TicketModel).where(condition)) or 0)
+        pending_appeals = int(self.db.scalar(select(func.count()).select_from(AppealModel).where(
+            AppealModel.status == "submitted"
+        )) or 0)
+        return {
+            "awaiting_summary": count_where(TicketModel.collaboration_status == "awaiting_summary"),
+            "awaiting_review": count_where(TicketModel.collaboration_status == "awaiting_review"),
+            "returned": count_where(returned_queue_condition()),
+            "awaiting_citizen": count_where(TicketModel.collaboration_status == "awaiting_citizen"),
+            "dissatisfied_followup": count_where(dissatisfied_followup_condition()),
+            "pending_appeals": pending_appeals,
+        }
 
     def initiative_counts(self):
         rows = self.db.execute(select(initiative_stage(), func.count())

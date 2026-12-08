@@ -46,6 +46,16 @@ def _intervals(calendar, start, stop=None):
         current += timedelta(days=1)
 
 
+def service_day(calendar) -> timedelta:
+    """Length of one working day on this calendar, used for summary reminders."""
+    if calendar is None or getattr(calendar, "mode", None) != "working":
+        return timedelta(hours=24)
+    weekly = getattr(calendar, "weekly", None) or {}
+    spans = [sum(end - start for start, end in slots) for slots in weekly.values() if slots]
+    minutes = max(spans) if spans else 8 * 60
+    return timedelta(minutes=max(minutes, 1))
+
+
 def add_service_time(start, duration, calendar=None):
     if calendar is None or calendar.mode == "continuous" or duration <= timedelta():
         return start + duration

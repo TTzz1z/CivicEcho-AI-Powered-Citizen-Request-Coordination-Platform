@@ -66,7 +66,7 @@ export function AgentTriagePage() {
   const ticket = detail.data
   const historyKey = (id: string | undefined) => ['triage-suggestions', user?.id, id] as const
   const suggestionKey = historyKey(ticketId)
-  const suggestions = useQuery({ queryKey: suggestionKey, queryFn: () => listSuggestions(ticketId!), enabled: false })
+  const suggestions = useQuery({ queryKey: suggestionKey, queryFn: () => listSuggestions(ticketId!), enabled: Boolean(ticketId) })
   const entries = [...(suggestions.data ?? [])].filter((item) => reviewable.includes(item.suggestion_type))
     .sort((left, right) => right.created_at.localeCompare(left.created_at))
   const item = entries.find((entry) => entry.id === (ticketId && selectedSuggestions[ticketId])) ?? entries[0]
@@ -139,6 +139,10 @@ export function AgentTriagePage() {
     },
   })
   const openQuickAction = (action: 'accept' | 'assign') => {
+    if (action === 'accept' && ticket?.collaboration_status === 'awaiting_citizen') {
+      void message.warning('市民尚未提交补充材料，请等待后再受理')
+      return
+    }
     quickForm.resetFields()
     if (action === 'accept') {
       const urgency = item?.result?.urgency as { level?: string } | undefined
@@ -230,7 +234,7 @@ export function AgentTriagePage() {
                       <span className="triage-summary-mobile">{row.description}</span>
                     </th>
                     <td className="triage-summary-column"><span>{row.description}</span></td>
-                    <td><TicketStatusTag status={row.status} label={row.status_label} /></td>
+                    <td><TicketStatusTag status={row.status} label={row.status_label} />{row.collaboration_status==='awaiting_citizen' && <div className="ticket-attention">待补充材料</div>}</td>
                   </tr>
                 ))}</tbody>
               </table>
@@ -247,6 +251,7 @@ export function AgentTriagePage() {
                   <h2 className="triage-fact-title">{ticket.description.split(/[。！？\n]/, 1)[0] || ticket.request_type}</h2>
                   <div className="triage-fact-meta"><span className="workspace-reference">{ticket.ticket_id}</span><TicketStatusTag status={ticket.status} label={ticket.status_label} /></div>
                 </div>
+                {ticket.collaboration_status==='awaiting_citizen' && <Alert type="warning" showIcon style={{marginBottom:12}} title="这张工单正在等待市民补充材料" description={ticket.supplement_reason || '补充完成前不能受理或派发。'} />}
                 <Tabs className="triage-detail-tabs" aria-label="工单详情视图" size="small" activeKey={detailTab} onChange={setDetailTab} items={[
                   { key: 'facts', label: '工单事实', children: <div className="triage-detail-content"><TicketFacts ticket={ticket} /></div> },
                   { key: 'advice', label: 'AI 分诊建议', children: <div className="triage-detail-content ce-ai-shimmer" style={{ background: '#fafafb' }}>
@@ -357,9 +362,12 @@ export function AgentTriagePage() {
                   disabled={!quickDeptId}
                   loading={deptStaff.isLoading}
                   placeholder={quickDeptId ? '不指定则由部门自行认领' : '请先选择责任部门'}
-                  options={deptStaff.data?.filter(u => u.is_active).map(u => ({ value: u.id, label: u.display_name }))}
+                  options={deptStaff.data?.filter(u => u.is_active).map(u => ({ value: u.id, label: u.display_name === u.username ? u.username : `${u.display_name}（${u.username}）` }))}
                 />
               </Form.Item>
+              {quickDeptId && !deptStaff.isLoading && (deptStaff.data?.filter(u => u.is_active).length ?? 0) === 0 && (
+                <Alert type="warning" showIcon message="这个部门还没有承办人，派发后只有管理员能代为汇总。" />
+              )}
             </>
           )}
           <Form.Item name="remark" label="操作备注" rules={[{ required: true, message: '请填写操作备注' }, { min: 2, message: '备注至少 2 个字符' }]}>

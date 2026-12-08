@@ -32,7 +32,7 @@ describe('LoginPage', () => {
 
   it('validates required credentials', async () => {
     renderApp(<MemoryRouter><LoginPage /></MemoryRouter>)
-    await userEvent.click(screen.getByRole('button', { name: '安全登录' }))
+    await userEvent.click(screen.getByRole('button', { name: '登录' }))
     expect(await screen.findByText('请输入用户名')).toBeInTheDocument()
     expect(screen.getByText('请输入密码')).toBeInTheDocument()
     await new Promise((resolve) => setTimeout(resolve, 30))

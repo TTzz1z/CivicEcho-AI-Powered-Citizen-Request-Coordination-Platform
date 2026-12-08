@@ -47,6 +47,10 @@ const eventLabels: Record<string, string> = {
   appeal_rejected: '申诉结果',
   appeal_completed: '重办完成',
   appeal_prompt: '申诉提示',
+  review_requested: '待复核',
+  dispatch_returned: '待重新派发',
+  department_returned: '退回补充',
+  summary_waiting: '待汇总',
 }
 
 const eventColors: Record<string, string> = {
@@ -66,6 +70,9 @@ const eventColors: Record<string, string> = {
   appeal_rejected: 'red',
   appeal_completed: 'cyan',
   appeal_prompt: 'orange',
+  review_requested: 'blue',
+  dispatch_returned: 'orange',
+  department_returned: 'orange',
 }
 
 function classifyEvent(eventType: string): Exclude<CategoryKey, 'all'> {
